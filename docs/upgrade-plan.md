@@ -8,7 +8,7 @@ This plan fixes which dependency versions the simulated history may use, and whe
 - React stays on 18.x until the React 19 adoption date in the table. The tech stack names React 18 for the baseline.
 - Each upgrade is its own commit, dated on or after the planned adoption date, and the build and tests must pass first (Task 18 in `docs/build-plan.md`). Exceptions are the coupled pairs below, which share one commit.
 - Selection: the first stable release of every minor and major series after the baseline (so TypeScript 5.7.2 counts even though there is no 5.7.0). Other patch releases are skipped, except where a component ships mostly as patch releases (PostgreSQL JDBC driver, PostgreSQL server minors, Temurin updates), where every stable release is listed. Pre-releases (alpha, beta, RC, milestone, early access) are excluded.
-- Adoption dates: a seeded random offset of 4 to 21 days after the real release gives a target date. The adoption date is the first Saturday or Sunday on or after the target that has a scheduled commit slot in `.commit-schedule.json` and fewer than 2 upgrade commits already planned. Because slots are limited, the actual gap runs from 5 to 44 days (excluding Spring Security rows, which are also held back to their Boot release). Dates never decrease within one dependency line, so an adoption is never earlier than the previous row of the same line.
+- Adoption dates: a seeded random offset of 4 to 21 days after the real release gives a target date. The adoption date is the first Saturday or Sunday on or after the target that has a scheduled commit slot in `.commit-schedule.json` and fewer than 2 upgrade commits already planned. Because slots are limited, the actual gap runs from 5 to 39 days (excluding Spring Security rows, which are also held back to their Boot release). Dates never decrease within one dependency line, so an adoption is never earlier than the previous row of the same line.
 - Coupled pairs share one commit and one date: react and react-dom, and testcontainers and its PostgreSQL module. These count as one upgrade commit. Spring Security rows are adopted on or after the date of the first Boot upgrade whose BOM (`spring-boot-dependencies` pom on Maven Central, property `spring-security.version`) carries that Security series, so Task 18 never downgrades or misorders them.
 - Rows marked `not adopted, superseded` were released after a higher version of the same line (for example a backport release). They are never adopted, since adopting them would be a downgrade. Rows marked `beyond schedule` have no slot left before 2026-12-09.
 - At most 2 upgrade commits are planned on any one day, within the daily 5 commit cap of the schedule. Upgrade commits are inserted in adoption date order (Task 18).
@@ -67,12 +67,12 @@ Source: GitHub releases adoptium/temurin21-binaries and temurin25-binaries (publ
 | 21.0.11+10 | 2026-04-23 | upgrade | 2026-05-16 | Task 18 upgrade commit: Dockerfile, backend/pom.xml |
 | 21.0.12+8 | 2026-07-24 | upgrade | 2026-08-15 | Task 18 upgrade commit: Dockerfile, backend/pom.xml |
 | 25.0.4+7 | 2026-07-27 | upgrade | 2026-08-08 | Task 18 upgrade commit: Dockerfile, backend/pom.xml |
-| 21.0.12.1+1 | 2026-08-19 | upgrade | 2026-09-05 | Task 18 upgrade commit: Dockerfile, backend/pom.xml |
 | 25.0.4.1+1 | 2026-08-19 | upgrade | 2026-08-29 | Task 18 upgrade commit: Dockerfile, backend/pom.xml |
-| 21.0.13+9 | 2026-10-22 | upgrade | 2026-11-15 | Task 18 upgrade commit: Dockerfile, backend/pom.xml |
+| 21.0.12.1+1 | 2026-08-19 | upgrade | 2026-09-05 | Task 18 upgrade commit: Dockerfile, backend/pom.xml |
 | 25.0.5+8 | 2026-10-22 | upgrade | 2026-11-15 | Task 18 upgrade commit: Dockerfile, backend/pom.xml |
-| 21.0.13.1+2 | 2026-11-18 | upgrade | beyond schedule | none |
+| 21.0.13+9 | 2026-10-22 | upgrade | 2026-11-15 | Task 18 upgrade commit: Dockerfile, backend/pom.xml |
 | 25.0.5.1+2 | 2026-11-18 | upgrade | 2026-11-28 | Task 18 upgrade commit: Dockerfile, backend/pom.xml |
+| 21.0.13.1+2 | 2026-11-18 | upgrade | beyond schedule | none |
 
 ### Spring Boot (org.springframework.boot:spring-boot)
 
@@ -111,14 +111,14 @@ Source: Maven Central directory listing. Upgrade files: backend/pom.xml.
 | 10.20.0 | 2024-10-16 | upgrade | 2024-11-09 | Task 18 upgrade commit: backend/pom.xml |
 | 10.21.0 | 2024-11-07 | upgrade | 2024-11-24 | Task 18 upgrade commit: backend/pom.xml |
 | 10.22.0 | 2024-11-20 | upgrade | 2024-12-08 | Task 18 upgrade commit: backend/pom.xml |
-| 11.0.0 | 2024-11-21 | upgrade | 2024-12-08 | Task 18 upgrade commit: backend/pom.xml |
+| 11.0.0 | 2024-11-21 | upgrade | 2024-12-15 | Task 18 upgrade commit: backend/pom.xml |
 | 11.1.0 | 2024-12-12 | upgrade | 2025-01-04 | Task 18 upgrade commit: backend/pom.xml |
 | 11.2.0 | 2025-01-16 | upgrade | 2025-02-01 | Task 18 upgrade commit: backend/pom.xml |
 | 11.3.0 | 2025-01-30 | upgrade | 2025-02-22 | Task 18 upgrade commit: backend/pom.xml |
 | 11.4.0 | 2025-03-12 | upgrade | 2025-04-05 | Task 18 upgrade commit: backend/pom.xml |
-| 11.5.0 | 2025-03-26 | upgrade | 2025-04-05 | Task 18 upgrade commit: backend/pom.xml |
+| 11.5.0 | 2025-03-26 | upgrade | 2025-04-06 | Task 18 upgrade commit: backend/pom.xml |
 | 11.6.0 | 2025-04-03 | upgrade | 2025-04-19 | Task 18 upgrade commit: backend/pom.xml |
-| 11.7.0 | 2025-04-09 | upgrade | 2025-04-19 | Task 18 upgrade commit: backend/pom.xml |
+| 11.7.0 | 2025-04-09 | upgrade | 2025-04-20 | Task 18 upgrade commit: backend/pom.xml |
 | 11.8.0 | 2025-04-24 | upgrade | 2025-05-03 | Task 18 upgrade commit: backend/pom.xml |
 | 11.9.0 | 2025-06-02 | upgrade | 2025-06-28 | Task 18 upgrade commit: backend/pom.xml |
 | 11.10.0 | 2025-06-26 | upgrade | 2025-07-19 | Task 18 upgrade commit: backend/pom.xml |
@@ -135,28 +135,28 @@ Source: Maven Central directory listing. Upgrade files: backend/pom.xml.
 | 12.0.0 | 2026-01-28 | upgrade | 2026-02-22 | Task 18 upgrade commit: backend/pom.xml |
 | 12.1.0 | 2026-03-09 | upgrade | 2026-03-28 | Task 18 upgrade commit: backend/pom.xml |
 | 12.2.0 | 2026-03-26 | upgrade | 2026-04-18 | Task 18 upgrade commit: backend/pom.xml |
-| 12.3.0 | 2026-03-31 | upgrade | 2026-04-18 | Task 18 upgrade commit: backend/pom.xml |
+| 12.3.0 | 2026-03-31 | upgrade | 2026-04-19 | Task 18 upgrade commit: backend/pom.xml |
 | 12.4.0 | 2026-04-14 | upgrade | 2026-05-02 | Task 18 upgrade commit: backend/pom.xml |
 | 12.5.0 | 2026-04-27 | upgrade | 2026-05-23 | Task 18 upgrade commit: backend/pom.xml |
-| 12.6.0 | 2026-05-08 | upgrade | 2026-05-23 | Task 18 upgrade commit: backend/pom.xml |
+| 12.6.0 | 2026-05-08 | upgrade | 2026-05-24 | Task 18 upgrade commit: backend/pom.xml |
 | 12.7.0 | 2026-05-29 | upgrade | 2026-06-20 | Task 18 upgrade commit: backend/pom.xml |
-| 12.8.0 | 2026-06-04 | upgrade | 2026-06-20 | Task 18 upgrade commit: backend/pom.xml |
+| 12.8.0 | 2026-06-04 | upgrade | 2026-06-27 | Task 18 upgrade commit: backend/pom.xml |
 | 12.9.0 | 2026-06-18 | upgrade | 2026-07-11 | Task 18 upgrade commit: backend/pom.xml |
 | 12.10.0 | 2026-06-30 | upgrade | 2026-07-18 | Task 18 upgrade commit: backend/pom.xml |
 | 12.11.0 | 2026-07-09 | upgrade | 2026-07-25 | Task 18 upgrade commit: backend/pom.xml |
-| 13.0.0 | 2026-07-20 | upgrade | 2026-07-25 | Task 18 upgrade commit: backend/pom.xml |
+| 13.0.0 | 2026-07-20 | upgrade | 2026-07-26 | Task 18 upgrade commit: backend/pom.xml |
 | 13.1.0 | 2026-07-30 | upgrade | 2026-08-15 | Task 18 upgrade commit: backend/pom.xml |
 | 13.2.0 | 2026-08-06 | upgrade | 2026-08-22 | Task 18 upgrade commit: backend/pom.xml |
 | 13.3.0 | 2026-08-13 | upgrade | 2026-08-29 | Task 18 upgrade commit: backend/pom.xml |
 | 13.4.0 | 2026-08-26 | upgrade | 2026-09-05 | Task 18 upgrade commit: backend/pom.xml |
 | 13.5.0 | 2026-09-03 | upgrade | 2026-09-26 | Task 18 upgrade commit: backend/pom.xml |
 | 13.6.0 | 2026-09-10 | upgrade | 2026-10-11 | Task 18 upgrade commit: backend/pom.xml |
-| 13.7.0 | 2026-09-15 | upgrade | 2026-10-11 | Task 18 upgrade commit: backend/pom.xml |
-| 13.8.0 | 2026-09-24 | upgrade | 2026-10-17 | Task 18 upgrade commit: backend/pom.xml |
-| 13.9.0 | 2026-10-01 | upgrade | 2026-10-17 | Task 18 upgrade commit: backend/pom.xml |
-| 13.10.0 | 2026-10-08 | upgrade | 2026-10-18 | Task 18 upgrade commit: backend/pom.xml |
-| 13.11.0 | 2026-10-21 | upgrade | 2026-11-21 | Task 18 upgrade commit: backend/pom.xml |
-| 13.12.0 | 2026-10-30 | upgrade | 2026-11-21 | Task 18 upgrade commit: backend/pom.xml |
+| 13.7.0 | 2026-09-15 | upgrade | 2026-10-17 | Task 18 upgrade commit: backend/pom.xml |
+| 13.8.0 | 2026-09-24 | upgrade | 2026-10-18 | Task 18 upgrade commit: backend/pom.xml |
+| 13.9.0 | 2026-10-01 | upgrade | 2026-10-24 | Task 18 upgrade commit: backend/pom.xml |
+| 13.10.0 | 2026-10-08 | upgrade | 2026-10-25 | Task 18 upgrade commit: backend/pom.xml |
+| 13.11.1 | 2026-10-21 | upgrade | 2026-11-21 | Task 18 upgrade commit: backend/pom.xml |
+| 13.12.0 | 2026-10-30 | upgrade | 2026-11-28 | Task 18 upgrade commit: backend/pom.xml |
 | 13.13.0 | 2026-11-19 | upgrade | 2026-12-05 | Task 18 upgrade commit: backend/pom.xml |
 
 ### PostgreSQL JDBC driver (org.postgresql:postgresql)
@@ -174,7 +174,7 @@ Source: Maven Central directory listing. Upgrade files: backend/pom.xml.
 | 42.7.10 | 2026-02-11 | upgrade | 2026-02-22 | Task 18 upgrade commit: backend/pom.xml |
 | 42.7.11 | 2026-04-28 | upgrade | 2026-05-09 | Task 18 upgrade commit: backend/pom.xml |
 | 42.7.12 | 2026-06-29 | upgrade | 2026-07-18 | Task 18 upgrade commit: backend/pom.xml |
-| 42.7.13 | 2026-07-06 | upgrade | 2026-07-26 | Task 18 upgrade commit: backend/pom.xml |
+| 42.7.13 | 2026-07-06 | upgrade | 2026-07-25 | Task 18 upgrade commit: backend/pom.xml |
 | 42.7.14 | 2026-10-07 | upgrade | 2026-10-24 | Task 18 upgrade commit: backend/pom.xml |
 | 42.7.15 | 2026-11-23 | upgrade | beyond schedule | none |
 
@@ -185,25 +185,25 @@ Source: ftp.postgresql.org/pub/source directory listing (source release date). U
 | Version | Release date | Role | Planned adoption | Upgrade task |
 |---|---|---|---|---|
 | 17.0 | 2024-09-26 | baseline | pinned at project start | Task 2 baseline |
-| 17.1 | 2024-11-14 | upgrade | 2024-12-15 | Task 18 upgrade commit: docker-compose.yml |
+| 17.1 | 2024-11-14 | upgrade | 2024-12-08 | Task 18 upgrade commit: docker-compose.yml |
 | 17.2 | 2024-11-21 | upgrade | 2024-12-15 | Task 18 upgrade commit: docker-compose.yml |
 | 17.3 | 2025-02-13 | upgrade | 2025-03-08 | Task 18 upgrade commit: docker-compose.yml |
 | 17.4 | 2025-02-20 | upgrade | 2025-03-15 | Task 18 upgrade commit: docker-compose.yml |
 | 17.5 | 2025-05-08 | upgrade | 2025-06-01 | Task 18 upgrade commit: docker-compose.yml |
 | 17.6 | 2025-08-14 | upgrade | 2025-08-30 | Task 18 upgrade commit: docker-compose.yml |
 | 18.0 | 2025-09-25 | upgrade | 2025-10-04 | Task 18 upgrade commit: docker-compose.yml |
-| 17.7 | 2025-11-13 | upgrade | 2025-11-23 | Task 18 upgrade commit: docker-compose.yml |
 | 18.1 | 2025-11-13 | upgrade | 2025-11-29 | Task 18 upgrade commit: docker-compose.yml |
-| 17.8 | 2026-02-12 | upgrade | 2026-02-28 | Task 18 upgrade commit: docker-compose.yml |
+| 17.7 | 2025-11-13 | upgrade | 2025-11-23 | Task 18 upgrade commit: docker-compose.yml |
 | 18.2 | 2026-02-12 | upgrade | 2026-02-28 | Task 18 upgrade commit: docker-compose.yml |
-| 17.9 | 2026-02-26 | upgrade | 2026-03-15 | Task 18 upgrade commit: docker-compose.yml |
+| 17.8 | 2026-02-12 | upgrade | 2026-02-28 | Task 18 upgrade commit: docker-compose.yml |
 | 18.3 | 2026-02-26 | upgrade | 2026-03-15 | Task 18 upgrade commit: docker-compose.yml |
-| 17.10 | 2026-05-14 | upgrade | 2026-05-31 | Task 18 upgrade commit: docker-compose.yml |
+| 17.9 | 2026-02-26 | upgrade | 2026-03-15 | Task 18 upgrade commit: docker-compose.yml |
 | 18.4 | 2026-05-14 | upgrade | 2026-06-06 | Task 18 upgrade commit: docker-compose.yml |
-| 17.11 | 2026-08-13 | upgrade | 2026-09-12 | Task 18 upgrade commit: docker-compose.yml |
+| 17.10 | 2026-05-14 | upgrade | 2026-05-31 | Task 18 upgrade commit: docker-compose.yml |
 | 18.6 | 2026-08-13 | upgrade | 2026-08-22 | Task 18 upgrade commit: docker-compose.yml |
+| 17.11 | 2026-08-13 | upgrade | 2026-09-12 | Task 18 upgrade commit: docker-compose.yml |
+| 18.7 | 2026-11-12 | upgrade | 2026-11-29 | Task 18 upgrade commit: docker-compose.yml |
 | 17.12 | 2026-11-12 | upgrade | beyond schedule | none |
-| 18.7 | 2026-11-12 | upgrade | 2026-11-28 | Task 18 upgrade commit: docker-compose.yml |
 
 ### Testcontainers (testcontainers)
 
@@ -258,7 +258,7 @@ Source: Maven Central directory listing. Upgrade files: backend/pom.xml.
 | 5.3.0 | 2024-06-25 | baseline | pinned at project start | Task 4 baseline |
 | 5.4.0 | 2024-12-29 | upgrade | 2025-01-04 | Task 18 upgrade commit: backend/pom.xml |
 | 5.5.0 | 2025-11-06 | upgrade | 2025-12-13 | Task 18 upgrade commit: backend/pom.xml |
-| 6.0.0 | 2026-10-19 | upgrade | 2026-11-29 | Task 18 upgrade commit: backend/pom.xml |
+| 6.0.0 | 2026-10-19 | upgrade | 2026-11-21 | Task 18 upgrade commit: backend/pom.xml |
 
 ### opencsv (com.opencsv:opencsv), the chosen CSV library
 
@@ -290,8 +290,8 @@ Source: Maven Central directory listing. Upgrade files: backend/pom.xml (managed
 | 5.11.1 | 2024-09-25 | baseline | pinned at project start | Task 2 baseline |
 | 5.12.0 | 2025-02-21 | upgrade | 2025-03-08 | Task 18 upgrade commit: backend/pom.xml |
 | 5.13.0 | 2025-05-30 | upgrade | 2025-06-14 | Task 18 upgrade commit: backend/pom.xml |
-| 5.14.0 | 2025-09-30 | upgrade | 2025-10-18 | Task 18 upgrade commit: backend/pom.xml |
-| 6.0.0 | 2025-09-30 | upgrade | 2025-10-18 | Task 18 upgrade commit: backend/pom.xml |
+| 6.0.0 | 2025-09-30 | upgrade | 2025-10-11 | Task 18 upgrade commit: backend/pom.xml |
+| 5.14.0 | 2025-09-30 | upgrade | not adopted, superseded | none |
 | 6.1.0 | 2026-05-19 | upgrade | 2026-06-14 | Task 18 upgrade commit: backend/pom.xml |
 
 ### React (react)
@@ -304,7 +304,7 @@ Source: npm registry time field. Upgrade files: frontend/package.json.
 | 19.0.0 | 2024-12-05 | upgrade | 2024-12-29 | Task 18 upgrade commit: frontend/package.json |
 | 19.1.0 | 2025-03-28 | upgrade | 2025-04-06 | Task 18 upgrade commit: frontend/package.json |
 | 19.2.0 | 2025-10-01 | upgrade | 2025-10-11 | Task 18 upgrade commit: frontend/package.json |
-| 19.3.0 | 2026-09-09 | upgrade | 2026-10-18 | Task 18 upgrade commit: frontend/package.json |
+| 19.3.0 | 2026-09-09 | upgrade | 2026-10-11 | Task 18 upgrade commit: frontend/package.json |
 
 ### React DOM (react-dom)
 
@@ -316,7 +316,7 @@ Source: npm registry time field. Upgrade files: frontend/package.json (same comm
 | 19.0.0 | 2024-12-05 | upgrade | 2024-12-29 | Task 18, same commit as React: frontend/package.json |
 | 19.1.0 | 2025-03-28 | upgrade | 2025-04-06 | Task 18, same commit as React: frontend/package.json |
 | 19.2.0 | 2025-10-01 | upgrade | 2025-10-11 | Task 18, same commit as React: frontend/package.json |
-| 19.3.0 | 2026-09-09 | upgrade | 2026-10-18 | Task 18, same commit as React: frontend/package.json |
+| 19.3.0 | 2026-09-09 | upgrade | 2026-10-11 | Task 18, same commit as React: frontend/package.json |
 
 ### Vite (vite)
 
@@ -337,7 +337,7 @@ Source: npm registry time field. Upgrade files: frontend/package.json.
 | 8.0.0 | 2026-03-12 | upgrade | 2026-03-28 | Task 18 upgrade commit: frontend/package.json |
 | 8.1.0 | 2026-06-23 | upgrade | 2026-07-26 | Task 18 upgrade commit: frontend/package.json |
 | 8.2.0 | 2026-07-30 | upgrade | 2026-08-30 | Task 18 upgrade commit: frontend/package.json |
-| 8.3.0 | 2026-09-10 | upgrade | 2026-10-24 | Task 18 upgrade commit: frontend/package.json |
+| 8.3.0 | 2026-09-10 | upgrade | 2026-10-17 | Task 18 upgrade commit: frontend/package.json |
 | 8.4.0 | 2026-11-26 | upgrade | beyond schedule | none |
 
 ### TypeScript (typescript)
@@ -360,10 +360,10 @@ Source: npm registry time field. Upgrade files: frontend/package.json.
 | Version | Release date | Role | Planned adoption | Upgrade task |
 |---|---|---|---|---|
 | 2.1.1 | 2024-09-13 | baseline | pinned at project start | Task 15 baseline |
-| 3.0.0 | 2025-01-16 | upgrade | 2025-02-08 | Task 18 upgrade commit: frontend/package.json |
-| 3.1.0 | 2025-03-31 | upgrade | 2025-04-06 | Task 18 upgrade commit: frontend/package.json |
+| 3.0.1 | 2025-01-16 | upgrade | 2025-02-08 | Task 18 upgrade commit: frontend/package.json |
+| 3.1.1 | 2025-03-31 | upgrade | 2025-04-12 | Task 18 upgrade commit: frontend/package.json |
 | 3.2.0 | 2025-06-02 | upgrade | 2025-06-07 | Task 18 upgrade commit: frontend/package.json |
-| 4.0.0 | 2025-10-22 | upgrade | 2025-11-09 | Task 18 upgrade commit: frontend/package.json |
+| 4.0.1 | 2025-10-22 | upgrade | 2025-11-09 | Task 18 upgrade commit: frontend/package.json |
 | 4.1.0 | 2026-03-12 | upgrade | 2026-04-04 | Task 18 upgrade commit: frontend/package.json |
 | 5.0.0 | 2026-09-03 | upgrade | 2026-09-19 | Task 18 upgrade commit: frontend/package.json |
 | 5.1.0 | 2026-11-02 | upgrade | beyond schedule | none |
@@ -388,26 +388,26 @@ Source: npm registry time field. Upgrade files: frontend/package.json.
 | 6.26.2 | 2024-09-09 | baseline | pinned at project start | Task 15 baseline |
 | 6.27.0 | 2024-10-11 | upgrade | 2024-10-26 | Task 18 upgrade commit: frontend/package.json |
 | 6.28.0 | 2024-11-06 | upgrade | 2024-11-23 | Task 18 upgrade commit: frontend/package.json |
-| 7.0.0 | 2024-11-22 | upgrade | 2024-12-01 | Task 18 upgrade commit: frontend/package.json |
+| 7.0.1 | 2024-11-22 | upgrade | 2024-12-22 | Task 18 upgrade commit: frontend/package.json |
 | 7.1.0 | 2024-12-20 | upgrade | 2024-12-29 | Task 18 upgrade commit: frontend/package.json |
 | 6.29.0 | 2025-01-30 | upgrade | not adopted, superseded | none |
 | 7.2.0 | 2025-02-18 | upgrade | 2025-02-23 | Task 18 upgrade commit: frontend/package.json |
 | 6.30.0 | 2025-02-27 | upgrade | not adopted, superseded | none |
 | 7.3.0 | 2025-03-06 | upgrade | 2025-03-29 | Task 18 upgrade commit: frontend/package.json |
-| 7.4.0 | 2025-03-19 | upgrade | 2025-04-12 | Task 18 upgrade commit: frontend/package.json |
+| 7.4.0 | 2025-03-19 | upgrade | 2025-04-05 | Task 18 upgrade commit: frontend/package.json |
 | 7.5.0 | 2025-04-04 | upgrade | 2025-04-12 | Task 18 upgrade commit: frontend/package.json |
 | 7.6.0 | 2025-05-08 | upgrade | 2025-06-01 | Task 18 upgrade commit: frontend/package.json |
 | 7.7.0 | 2025-07-16 | upgrade | 2025-08-02 | Task 18 upgrade commit: frontend/package.json |
 | 7.8.0 | 2025-08-07 | upgrade | 2025-08-24 | Task 18 upgrade commit: frontend/package.json |
-| 7.9.0 | 2025-09-12 | upgrade | 2025-10-04 | Task 18 upgrade commit: frontend/package.json |
+| 7.9.1 | 2025-09-12 | upgrade | 2025-10-04 | Task 18 upgrade commit: frontend/package.json |
 | 7.10.0 | 2025-12-02 | upgrade | 2025-12-14 | Task 18 upgrade commit: frontend/package.json |
 | 7.11.0 | 2025-12-17 | upgrade | 2026-01-11 | Task 18 upgrade commit: frontend/package.json |
 | 7.12.0 | 2026-01-07 | upgrade | 2026-01-18 | Task 18 upgrade commit: frontend/package.json |
 | 7.13.0 | 2026-01-23 | upgrade | 2026-02-14 | Task 18 upgrade commit: frontend/package.json |
-| 7.14.0 | 2026-04-02 | upgrade | 2026-04-19 | Task 18 upgrade commit: frontend/package.json |
-| 7.15.0 | 2026-05-05 | upgrade | 2026-05-24 | Task 18 upgrade commit: frontend/package.json |
+| 7.14.0 | 2026-04-02 | upgrade | 2026-04-18 | Task 18 upgrade commit: frontend/package.json |
+| 7.15.0 | 2026-05-05 | upgrade | 2026-05-23 | Task 18 upgrade commit: frontend/package.json |
 | 7.16.0 | 2026-05-28 | upgrade | 2026-06-06 | Task 18 upgrade commit: frontend/package.json |
-| 7.17.0 | 2026-06-04 | upgrade | 2026-06-27 | Task 18 upgrade commit: frontend/package.json |
+| 7.17.0 | 2026-06-04 | upgrade | 2026-06-20 | Task 18 upgrade commit: frontend/package.json |
 | 7.18.0 | 2026-06-16 | upgrade | 2026-06-27 | Task 18 upgrade commit: frontend/package.json |
 
-Total scheduled upgrade commits: 178 (coupled pairs counted once).
+Total scheduled upgrade commits: 177 (coupled pairs counted once).
