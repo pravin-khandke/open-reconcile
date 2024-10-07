@@ -7,7 +7,7 @@ This plan fixes which dependency versions the simulated history may use, and whe
 - Baseline versions are the latest stable release published on or before 2024-10-01. Nothing released after that date may be used before its planned adoption date. This includes React 19 (and React Router, Vite, Vitest and TypeScript releases newer than the baseline), Spring Boot 3.4 and later, PostgreSQL 17.1 and later, and Java 21.0.5 and later.
 - React stays on 18.x until the React 19 adoption date in the table. The tech stack names React 18 for the baseline.
 - Each upgrade is its own commit, dated on or after the planned adoption date, and the build and tests must pass first (Task 18 in `docs/build-plan.md`). Exceptions are the coupled pairs below, which share one commit.
-- Selection: the first stable release of every minor and major series after the baseline (so TypeScript 5.7.2 counts even though there is no 5.7.0). Other patch releases are skipped, except where a component ships mostly as patch releases (PostgreSQL JDBC driver, PostgreSQL server minors, Temurin updates), where every stable release is listed. Pre-releases (alpha, beta, RC, milestone, early access) are excluded.
+- Selection: the first stable release of every minor and major series after the baseline (so TypeScript 5.7.2 counts even though there is no 5.7.0). When several releases share a day, the lowest patch of a series is the first release, and a higher series released the same day or earlier supersedes a lower series line (for example JUnit 5.14.0 on the same day as 6.0.0). Other patch releases are skipped, except where a component ships mostly as patch releases (PostgreSQL JDBC driver, PostgreSQL server minors, Temurin updates), where every stable release is listed. Pre-releases (alpha, beta, RC, milestone, early access) are excluded.
 - Adoption dates: a seeded random offset of 4 to 21 days after the real release gives a target date. The adoption date is the first Saturday or Sunday on or after the target that has a scheduled commit slot in `.commit-schedule.json` and fewer than 2 upgrade commits already planned. Because slots are limited, the actual gap runs from 5 to 39 days (excluding Spring Security rows, which are also held back to their Boot release). Dates never decrease within one dependency line, so an adoption is never earlier than the previous row of the same line.
 - Coupled pairs share one commit and one date: react and react-dom, and testcontainers and its PostgreSQL module. These count as one upgrade commit. Spring Security rows are adopted on or after the date of the first Boot upgrade whose BOM (`spring-boot-dependencies` pom on Maven Central, property `spring-security.version`) carries that Security series, so Task 18 never downgrades or misorders them.
 - Rows marked `not adopted, superseded` were released after a higher version of the same line (for example a backport release). They are never adopted, since adopting them would be a downgrade. Rows marked `beyond schedule` have no slot left before 2026-12-09.
@@ -155,7 +155,7 @@ Source: Maven Central directory listing. Upgrade files: backend/pom.xml.
 | 13.8.0 | 2026-09-24 | upgrade | 2026-10-18 | Task 18 upgrade commit: backend/pom.xml |
 | 13.9.0 | 2026-10-01 | upgrade | 2026-10-24 | Task 18 upgrade commit: backend/pom.xml |
 | 13.10.0 | 2026-10-08 | upgrade | 2026-10-25 | Task 18 upgrade commit: backend/pom.xml |
-| 13.11.1 | 2026-10-21 | upgrade | 2026-11-21 | Task 18 upgrade commit: backend/pom.xml |
+| 13.11.0 | 2026-10-21 | upgrade | 2026-11-21 | Task 18 upgrade commit: backend/pom.xml |
 | 13.12.0 | 2026-10-30 | upgrade | 2026-11-28 | Task 18 upgrade commit: backend/pom.xml |
 | 13.13.0 | 2026-11-19 | upgrade | 2026-12-05 | Task 18 upgrade commit: backend/pom.xml |
 
@@ -360,10 +360,10 @@ Source: npm registry time field. Upgrade files: frontend/package.json.
 | Version | Release date | Role | Planned adoption | Upgrade task |
 |---|---|---|---|---|
 | 2.1.1 | 2024-09-13 | baseline | pinned at project start | Task 15 baseline |
-| 3.0.1 | 2025-01-16 | upgrade | 2025-02-08 | Task 18 upgrade commit: frontend/package.json |
-| 3.1.1 | 2025-03-31 | upgrade | 2025-04-12 | Task 18 upgrade commit: frontend/package.json |
+| 3.0.0 | 2025-01-16 | upgrade | 2025-02-08 | Task 18 upgrade commit: frontend/package.json |
+| 3.1.0 | 2025-03-31 | upgrade | 2025-04-05 | Task 18 upgrade commit: frontend/package.json |
 | 3.2.0 | 2025-06-02 | upgrade | 2025-06-07 | Task 18 upgrade commit: frontend/package.json |
-| 4.0.1 | 2025-10-22 | upgrade | 2025-11-09 | Task 18 upgrade commit: frontend/package.json |
+| 4.0.0 | 2025-10-22 | upgrade | 2025-11-09 | Task 18 upgrade commit: frontend/package.json |
 | 4.1.0 | 2026-03-12 | upgrade | 2026-04-04 | Task 18 upgrade commit: frontend/package.json |
 | 5.0.0 | 2026-09-03 | upgrade | 2026-09-19 | Task 18 upgrade commit: frontend/package.json |
 | 5.1.0 | 2026-11-02 | upgrade | beyond schedule | none |
@@ -388,18 +388,18 @@ Source: npm registry time field. Upgrade files: frontend/package.json.
 | 6.26.2 | 2024-09-09 | baseline | pinned at project start | Task 15 baseline |
 | 6.27.0 | 2024-10-11 | upgrade | 2024-10-26 | Task 18 upgrade commit: frontend/package.json |
 | 6.28.0 | 2024-11-06 | upgrade | 2024-11-23 | Task 18 upgrade commit: frontend/package.json |
-| 7.0.1 | 2024-11-22 | upgrade | 2024-12-22 | Task 18 upgrade commit: frontend/package.json |
+| 7.0.0 | 2024-11-22 | upgrade | 2024-12-01 | Task 18 upgrade commit: frontend/package.json |
 | 7.1.0 | 2024-12-20 | upgrade | 2024-12-29 | Task 18 upgrade commit: frontend/package.json |
 | 6.29.0 | 2025-01-30 | upgrade | not adopted, superseded | none |
 | 7.2.0 | 2025-02-18 | upgrade | 2025-02-23 | Task 18 upgrade commit: frontend/package.json |
 | 6.30.0 | 2025-02-27 | upgrade | not adopted, superseded | none |
 | 7.3.0 | 2025-03-06 | upgrade | 2025-03-29 | Task 18 upgrade commit: frontend/package.json |
-| 7.4.0 | 2025-03-19 | upgrade | 2025-04-05 | Task 18 upgrade commit: frontend/package.json |
-| 7.5.0 | 2025-04-04 | upgrade | 2025-04-12 | Task 18 upgrade commit: frontend/package.json |
+| 7.4.0 | 2025-03-19 | upgrade | 2025-04-12 | Task 18 upgrade commit: frontend/package.json |
+| 7.5.0 | 2025-04-04 | upgrade | 2025-04-13 | Task 18 upgrade commit: frontend/package.json |
 | 7.6.0 | 2025-05-08 | upgrade | 2025-06-01 | Task 18 upgrade commit: frontend/package.json |
 | 7.7.0 | 2025-07-16 | upgrade | 2025-08-02 | Task 18 upgrade commit: frontend/package.json |
 | 7.8.0 | 2025-08-07 | upgrade | 2025-08-24 | Task 18 upgrade commit: frontend/package.json |
-| 7.9.1 | 2025-09-12 | upgrade | 2025-10-04 | Task 18 upgrade commit: frontend/package.json |
+| 7.9.0 | 2025-09-12 | upgrade | 2025-10-04 | Task 18 upgrade commit: frontend/package.json |
 | 7.10.0 | 2025-12-02 | upgrade | 2025-12-14 | Task 18 upgrade commit: frontend/package.json |
 | 7.11.0 | 2025-12-17 | upgrade | 2026-01-11 | Task 18 upgrade commit: frontend/package.json |
 | 7.12.0 | 2026-01-07 | upgrade | 2026-01-18 | Task 18 upgrade commit: frontend/package.json |
