@@ -1,0 +1,12 @@
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/openreconcile}
+    username: ${DB_USER:openreconcile}
+    password: ${DB_PASSWORD:openreconcile}
+  flyway:
+    enabled: true
+
+openreconcile:
+  inbound-dir: ${INBOUND_DIR:/data/inbound}
+  outbound-dir: ${OUTBOUND_DIR:/data/outbound}
+  plugins-dir: ${PLUGINS_DIR:/data/plugins}
