@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:17.0
+    environment:
+      POSTGRES_DB: openreconcile
+      POSTGRES_USER: openreconcile
+      POSTGRES_PASSWORD: openreconcile
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openreconcile -d openreconcile"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/openreconcile
+      DB_USER: openreconcile
+      DB_PASSWORD: openreconcile
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./inbound:/data/inbound
+      - ./outbound:/data/outbound
+      - ./plugins:/data/plugins
+
+volumes:
+  db-data:
