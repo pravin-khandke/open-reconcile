@@ -18,6 +18,15 @@ class SchemaTest extends AbstractPostgresTest {
     @Autowired
     JdbcTemplate jdbc;
 
+    @Autowired
+    InvoiceRepository invoices;
+
+    @Autowired
+    CustomerRepository customers;
+
+    @Autowired
+    PaymentRepository payments;
+
     private String indexDef(String table, String index) {
         List<String> defs = jdbc.queryForList(
                 "SELECT indexdef FROM pg_indexes WHERE tablename = ? AND indexname = ?",
@@ -73,5 +82,21 @@ class SchemaTest extends AbstractPostgresTest {
         Boolean flag = jdbc.queryForObject(
                 "SELECT return_entry FROM payment ORDER BY id DESC LIMIT 1", Boolean.class);
         assertThat(flag).isFalse();
+    }
+
+    @Test
+    void entities_round_trip_through_jpa_with_money_scale_and_defaults() {
+        Customer c = customers.save(new Customer("C-JPA", "Jpa Co"));
+        Invoice inv = invoices.save(new Invoice(c.getId(), "INV-JPA", new BigDecimal("1250.5000"), "USD",
+                java.time.LocalDate.of(2024, 10, 1), java.time.LocalDate.of(2024, 10, 31)));
+        Invoice read = invoices.findById(inv.getId()).orElseThrow();
+        assertThat(read.getAmount()).isEqualByComparingTo("1250.5000");
+        assertThat(read.getRemaining()).isEqualByComparingTo("1250.5000");
+
+        Payment p = payments.save(new Payment(PaymentSource.ACH, new BigDecimal("10.0000"), "USD",
+                java.time.LocalDate.of(2024, 10, 2)));
+        Payment pr = payments.findById(p.getId()).orElseThrow();
+        assertThat(pr.isReturnEntry()).isFalse();
+        assertThat(pr.getStatus()).isEqualTo(PaymentStatus.NEW);
     }
 }
