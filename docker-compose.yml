@@ -24,6 +24,8 @@ services:
       DB_URL: jdbc:postgresql://db:5432/openreconcile
       DB_USER: openreconcile
       DB_PASSWORD: openreconcile
+      # Production behind HTTPS must set this to true so the session cookie gets the Secure flag.
+      SESSION_COOKIE_SECURE: "false"
     ports:
       - "8080:8080"
     volumes:

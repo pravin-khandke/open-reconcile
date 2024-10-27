@@ -11,11 +11,13 @@ spring:
     enabled: true
 
 server:
+  forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:native}
   servlet:
     session:
       cookie:
         http-only: true
         same-site: lax
+        secure: ${SESSION_COOKIE_SECURE:false}
 
 openreconcile:
   admin:
