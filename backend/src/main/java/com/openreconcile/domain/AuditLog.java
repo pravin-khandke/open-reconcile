@@ -19,8 +19,8 @@ public class AuditLog {
     @Column(nullable = false, length = 64)
     private String entity;
 
-    @Column(name = "entity_id")
-    private Long entityId;
+    @Column(name = "entity_id", length = 64)
+    private String entityId;
 
     @Column(name = "at", nullable = false)
     private Instant at = Instant.now();
@@ -30,7 +30,7 @@ public class AuditLog {
 
     protected AuditLog() {}
 
-    public AuditLog(String userName, String action, String entity, Long entityId, String detail) {
+    public AuditLog(String userName, String action, String entity, String entityId, String detail) {
         this.userName = userName;
         this.action = action;
         this.entity = entity;
@@ -42,7 +42,7 @@ public class AuditLog {
     public String getUserName() { return userName; }
     public String getAction() { return action; }
     public String getEntity() { return entity; }
-    public Long getEntityId() { return entityId; }
+    public String getEntityId() { return entityId; }
     public Instant getAt() { return at; }
     public String getDetail() { return detail; }
 }
