@@ -33,6 +33,10 @@ public enum SettingKey {
         this.defaultValue = defaultValue;
     }
 
+    public boolean isPath() {
+        return this == INBOUND_PATH || this == OUTBOUND_PATH || this == PLUGIN_PATH;
+    }
+
     public String defaultValue() {
         return defaultValue;
     }
@@ -107,6 +111,7 @@ public enum SettingKey {
     private static String validatePath(String value) {
         if (value.isBlank()) return "must not be blank";
         if (value.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) return "must not contain control characters";
+        if (value.startsWith(" ") || value.endsWith(" ")) return "must not start or end with a space";
         if (!value.startsWith("/")) return "must be an absolute path";
         for (String seg : value.split("/")) {
             if (seg.equals("..")) return "must not contain '..' segments";

@@ -58,7 +58,8 @@ public class SettingsService {
                 errors.put(e.getKey(), "unknown setting");
                 continue;
             }
-            String value = e.getValue() == null ? null : e.getValue().trim();
+            // Path keys are validated on the raw value: trim() would hide leading/trailing control chars.
+            String value = e.getValue() == null || key.isPath() ? e.getValue() : e.getValue().trim();
             String err = key.validate(value);
             if (err != null) {
                 errors.put(key.name(), err);

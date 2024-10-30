@@ -207,6 +207,27 @@ class SettingsTest extends AbstractPostgresTest {
     }
 
     @Test
+    void path_control_characters_rejected_even_at_the_edges_over_http() throws Exception {
+        MockHttpSession admin = login("boss", Role.ADMIN);
+        String[] bad = {"/data/\\u0000", "\\n/data", "/data/\\n", "/data/\\t", "/data/\\u001f", "/data/\\u007f",
+                " /data", "/data "};
+        for (String b : bad) {
+            putJson(admin, "{\"PLUGIN_PATH\":\"" + b + "\"}").andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors.PLUGIN_PATH").exists());
+        }
+        assertThat(settings.get(SettingKey.PLUGIN_PATH)).isEqualTo("/data/plugins");
+        assertThat(audit.count()).isZero();
+    }
+
+    @Test
+    void path_with_interior_space_is_accepted_and_stored_verbatim() throws Exception {
+        MockHttpSession admin = login("boss", Role.ADMIN);
+        putJson(admin, "{\"PLUGIN_PATH\":\"/data/my plugins\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.PLUGIN_PATH").value("/data/my plugins"));
+        assertThat(settings.get(SettingKey.PLUGIN_PATH)).isEqualTo("/data/my plugins");
+    }
+
+    @Test
     void non_json_content_type_gets_415() throws Exception {
         MockHttpSession admin = login("boss", Role.ADMIN);
         mvc.perform(put("/api/admin/settings").session(admin)
