@@ -184,6 +184,38 @@ class SettingsTest extends AbstractPostgresTest {
     }
 
     @Test
+    void path_with_nul_is_rejected_with_400_not_500() throws Exception {
+        MockHttpSession admin = login("boss", Role.ADMIN);
+        putJson(admin, "{\"DATE_WINDOW_DAYS\":\"45\",\"INBOUND_PATH\":\"/data/\\u0000x\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.INBOUND_PATH").exists())
+                .andExpect(jsonPath("$.errors.DATE_WINDOW_DAYS").doesNotExist());
+        assertThat(settings.get(SettingKey.DATE_WINDOW_DAYS)).isEqualTo("30");
+        assertThat(settings.get(SettingKey.INBOUND_PATH)).isEqualTo("/data/inbound");
+        assertThat(audit.count()).isZero();
+    }
+
+    @Test
+    void path_with_newline_is_rejected() throws Exception {
+        MockHttpSession admin = login("boss", Role.ADMIN);
+        putJson(admin, "{\"OUTBOUND_PATH\":\"/data/a\\nb\"}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.OUTBOUND_PATH").exists());
+        assertThat(SettingKey.PLUGIN_PATH.validate("/x/\u007f")).isNotNull();
+        assertThat(SettingKey.PLUGIN_PATH.validate("/x/\t")).isNotNull();
+        assertThat(settings.get(SettingKey.OUTBOUND_PATH)).isEqualTo("/data/outbound");
+        assertThat(audit.count()).isZero();
+    }
+
+    @Test
+    void non_json_content_type_gets_415() throws Exception {
+        MockHttpSession admin = login("boss", Role.ADMIN);
+        mvc.perform(put("/api/admin/settings").session(admin)
+                        .contentType(MediaType.TEXT_PLAIN).content("{\"DATE_WINDOW_DAYS\":\"45\"}"))
+                .andExpect(status().isUnsupportedMediaType());
+        assertThat(audit.count()).isZero();
+    }
+
+    @Test
     void per_key_rules() {
         assertThat(SettingKey.MAX_SPLIT_INVOICES.validate("10")).isNull();
         assertThat(SettingKey.MAX_SPLIT_INVOICES.validate("11")).isNotNull();

@@ -106,6 +106,7 @@ public enum SettingKey {
 
     private static String validatePath(String value) {
         if (value.isBlank()) return "must not be blank";
+        if (value.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) return "must not contain control characters";
         if (!value.startsWith("/")) return "must be an absolute path";
         for (String seg : value.split("/")) {
             if (seg.equals("..")) return "must not contain '..' segments";
