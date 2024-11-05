@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <include resource="org/springframework/boot/logging/logback/base.xml"/>
+  <!-- Generated XLS fixtures have no document properties, which POI reports as warnings. -->
+  <logger name="org.apache.poi" level="ERROR"/>
+</configuration>
