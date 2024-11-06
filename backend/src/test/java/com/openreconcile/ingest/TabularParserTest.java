@@ -212,4 +212,80 @@ class TabularParserTest {
         assertThatThrownBy(() -> TabularParser.parse(bytes("not an excel file"), excel(ProfileFormat.XLSX)))
                 .isInstanceOf(ImportParseException.class);
     }
+
+    // ---- Fix round 1 ----
+
+    @Test
+    void csv_backslash_is_not_an_escape_character() {
+        String text = "Narration,Amount\n\"NEFT A\\\",5.00\n\"two \\\\ slashes\",6.00\nlater,7.00\n";
+        var rows = TabularParser.parse(bytes(text), csv(",", true, "dd/MM/yyyy", Map.of(NARRATION, "Narration", AMOUNT, "Amount")));
+        assertThat(rows).hasSize(3);
+        assertThat(rows.get(0)).containsEntry(NARRATION, "NEFT A\\").containsEntry(AMOUNT, "5.00");
+        assertThat(rows.get(1)).containsEntry(NARRATION, "two \\\\ slashes");
+        assertThat(rows.get(2)).containsEntry(NARRATION, "later").containsEntry(AMOUNT, "7.00");
+    }
+
+    private static byte[] errorWorkbook(boolean formulaInAmount) throws IOException {
+        try (Workbook wb = new XSSFWorkbook()) {
+            Sheet sh = wb.createSheet("S");
+            Row h = sh.createRow(0);
+            h.createCell(0).setCellValue("Amount");
+            h.createCell(1).setCellValue("Notes");
+            Row r = sh.createRow(1);
+            r.createCell(0).setCellValue(250.5);
+            r.createCell(1).setCellFormula("1/0");
+            Row r2 = sh.createRow(2);
+            if (formulaInAmount) r2.createCell(0).setCellFormula("A2*2");
+            else r2.createCell(0).setCellFormula("1/0");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            wb.write(out);
+            return out.toByteArray();
+        }
+    }
+
+    @Test
+    void excel_error_cell_in_unmapped_column_is_ignored() throws IOException {
+        var p = new InputProfile("x", ProfileKind.BANK_STATEMENT, ProfileFormat.XLSX, null, true, "dd/MM/yyyy",
+                Map.of(AMOUNT, "Amount"));
+        var rows = TabularParser.parse(new ByteArrayInputStream(errorWorkbook(true)), p);
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0)).containsEntry(AMOUNT, "250.5");
+    }
+
+    @Test
+    void excel_formula_in_mapped_column_returns_computed_value() throws IOException {
+        var p = new InputProfile("x", ProfileKind.BANK_STATEMENT, ProfileFormat.XLSX, null, true, "dd/MM/yyyy",
+                Map.of(AMOUNT, "Amount"));
+        var rows = TabularParser.parse(new ByteArrayInputStream(errorWorkbook(true)), p);
+        assertThat(rows.get(1)).containsEntry(AMOUNT, "501");
+    }
+
+    @Test
+    void excel_error_cell_in_mapped_column_names_row_and_header() throws IOException {
+        var p = new InputProfile("x", ProfileKind.BANK_STATEMENT, ProfileFormat.XLSX, null, true, "dd/MM/yyyy",
+                Map.of(AMOUNT, "Amount"));
+        assertThatThrownBy(() -> TabularParser.parse(new ByteArrayInputStream(errorWorkbook(false)), p))
+                .isInstanceOf(ImportParseException.class)
+                .hasMessageContaining("Row 3")
+                .hasMessageContaining("'Amount'");
+    }
+
+    @Test
+    void excel_unevaluable_formula_in_mapped_column_raises_import_error() throws IOException {
+        byte[] data;
+        try (Workbook wb = new XSSFWorkbook()) {
+            Sheet sh = wb.createSheet("S");
+            sh.createRow(0).createCell(0).setCellValue("Amount");
+            sh.createRow(1).createCell(0).setCellFormula("[1]Sheet1!A1");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            wb.write(out);
+            data = out.toByteArray();
+        }
+        var p = new InputProfile("x", ProfileKind.BANK_STATEMENT, ProfileFormat.XLSX, null, true, "dd/MM/yyyy",
+                Map.of(AMOUNT, "Amount"));
+        assertThatThrownBy(() -> TabularParser.parse(new ByteArrayInputStream(data), p))
+                .isInstanceOf(ImportParseException.class)
+                .hasMessageContaining("Row 2")
+                .hasMessageContaining("'Amount'");
+    }
 }

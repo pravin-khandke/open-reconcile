@@ -1,5 +1,6 @@
 package com.openreconcile.ingest;
 
+import com.opencsv.CSVParser;
 import com.opencsv.CSVParserBuilder;
 import com.opencsv.CSVReader;
 import com.opencsv.CSVReaderBuilder;
@@ -37,6 +38,9 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
  * sheet of a workbook is read.
  */
 public final class TabularParser {
+    /** Marks an Excel cell that holds an error or could not be evaluated. Only raised if the column is mapped. */
+    private static final String ERROR_PREFIX = "\u0000error:";
+
     private TabularParser() {}
 
     public static List<Map<CanonicalField, String>> parse(InputStream in, InputProfile p) {
@@ -87,7 +91,15 @@ public final class TabularParser {
         for (int r = start; r < rows.size(); r++) {
             List<String> cells = rows.get(r);
             Map<CanonicalField, String> m = new EnumMap<>(CanonicalField.class);
-            index.forEach((field, i) -> m.put(field, i < cells.size() ? cells.get(i) : ""));
+            final int fileRow = r + 1;
+            index.forEach((field, i) -> {
+                String v = i < cells.size() ? cells.get(i) : "";
+                if (v.startsWith(ERROR_PREFIX)) {
+                    throw new ImportParseException(v.substring(ERROR_PREFIX.length()), fileRow,
+                            p.getColumnMap().get(field));
+                }
+                m.put(field, v);
+            });
             out.add(m);
         }
         return out;
@@ -102,7 +114,8 @@ public final class TabularParser {
         }
         try (var reader = new InputStreamReader(in, StandardCharsets.UTF_8);
              CSVReader csv = new CSVReaderBuilder(reader)
-                     .withCSVParser(new CSVParserBuilder().withSeparator(d.charAt(0)).build()).build()) {
+                     .withCSVParser(new CSVParserBuilder().withSeparator(d.charAt(0))
+                             .withEscapeChar(CSVParser.NULL_CHARACTER).build()).build()) {
             List<List<String>> rows = new ArrayList<>();
             String[] line;
             boolean first = true;
@@ -154,7 +167,11 @@ public final class TabularParser {
         if (cell == null) return "";
         CellType type = cell.getCellType();
         if (type == CellType.FORMULA) {
-            evaluator.evaluateFormulaCell(cell);
+            try {
+                evaluator.evaluateFormulaCell(cell);
+            } catch (RuntimeException e) {
+                return ERROR_PREFIX + "cannot evaluate formula '" + cell.getCellFormula() + "': " + e.getMessage();
+            }
             type = cell.getCachedFormulaResultType();
         }
         switch (type) {
@@ -169,7 +186,7 @@ public final class TabularParser {
             case BOOLEAN:
                 return String.valueOf(cell.getBooleanCellValue());
             case ERROR:
-                throw new ImportParseException("cell contains a spreadsheet error value", row, "column " + col);
+                return ERROR_PREFIX + "cell contains a spreadsheet error value";
             default:
                 return "";
         }
