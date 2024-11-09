@@ -7,7 +7,7 @@ RUN mvn -q -B -pl backend -am dependency:go-offline
 COPY backend/src backend/src
 RUN mvn -q -B -pl backend -am -DskipTests package
 
-FROM eclipse-temurin:21.0.4_7-jre
+FROM eclipse-temurin:21.0.5_11-jre
 WORKDIR /app
 COPY --from=build /src/backend/target/backend-*.jar app.jar
 EXPOSE 8080
