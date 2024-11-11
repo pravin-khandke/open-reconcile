@@ -2,8 +2,10 @@
 FROM maven:3.9.9-eclipse-temurin-21 AS build
 WORKDIR /src
 COPY pom.xml .
+COPY plugin-api/pom.xml plugin-api/pom.xml
 COPY backend/pom.xml backend/pom.xml
 RUN mvn -q -B -pl backend -am dependency:go-offline
+COPY plugin-api/src plugin-api/src
 COPY backend/src backend/src
 RUN mvn -q -B -pl backend -am -DskipTests package
 

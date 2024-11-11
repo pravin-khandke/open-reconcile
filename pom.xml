@@ -17,6 +17,7 @@
   <name>open-reconcile</name>
 
   <modules>
+    <module>plugin-api</module>
     <module>backend</module>
   </modules>
 
