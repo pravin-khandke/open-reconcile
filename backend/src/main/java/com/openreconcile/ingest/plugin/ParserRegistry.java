@@ -1,0 +1,133 @@
+package com.openreconcile.ingest.plugin;
+
+import com.openreconcile.plugin.api.FileSample;
+import com.openreconcile.plugin.api.FileTypePlugin;
+import jakarta.annotation.PostConstruct;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+/**
+ * Holds the built-in plugins (Spring beans) and the jar plugins found by {@link PluginLoader}, and
+ * picks the right plugin for a file. The enabled flag of each plugin is stored in the plugin_state table.
+ */
+@Component
+public class ParserRegistry {
+    private static final Logger log = LoggerFactory.getLogger(ParserRegistry.class);
+
+    private record Entry(FileTypePlugin plugin, String id, String name, String version, boolean builtin) {}
+
+    private record Failed(String id, String name, String error) {}
+
+    private record Snapshot(List<Entry> entries, List<Failed> failed) {}
+
+    private final PluginLoader loader;
+    private final List<FileTypePlugin> builtins;
+    private final PluginStateRepository stateRepo;
+    private final Map<String, Boolean> enabled = new HashMap<>();
+    private volatile Snapshot snapshot = new Snapshot(List.of(), List.of());
+
+    public ParserRegistry(PluginLoader loader, List<FileTypePlugin> builtins, PluginStateRepository stateRepo) {
+        this.loader = loader;
+        this.builtins = List.copyOf(builtins);
+        this.stateRepo = stateRepo;
+    }
+
+    /** Loads the plugins at startup. A problem here is logged and never stops the application. */
+    @PostConstruct
+    void init() {
+        try {
+            reload();
+        } catch (Throwable t) {
+            if (t instanceof VirtualMachineError vme) throw vme;
+            log.error("Plugin loading failed, continuing with the built-in plugins only: {}", t.toString());
+            snapshot = new Snapshot(builtinEntries(), List.of());
+        }
+    }
+
+    private List<Entry> builtinEntries() {
+        List<Entry> out = new ArrayList<>();
+        for (FileTypePlugin b : builtins) out.add(new Entry(b, b.id(), b.name(), b.version(), true));
+        return out;
+    }
+
+    /** Re-reads the plugin folder and the stored enabled flags. */
+    public synchronized void reload() {
+        List<Entry> entries = builtinEntries();
+        Set<String> reserved = new HashSet<>();
+        for (Entry e : entries) reserved.add(e.id());
+        List<Failed> failed = new ArrayList<>();
+        for (PluginLoader.LoadedJar jar : loader.reload(reserved)) {
+            if (jar.error() != null) {
+                failed.add(new Failed(jar.derivedId(), jar.fileName(), jar.error()));
+            } else {
+                for (PluginLoader.LoadedPlugin p : jar.plugins()) {
+                    entries.add(new Entry(p.plugin(), p.id(), p.name(), p.version(), false));
+                }
+            }
+        }
+        entries.sort(Comparator.comparing(Entry::id));
+        Map<String, Boolean> stored = new HashMap<>();
+        stateRepo.findAll().forEach(s -> stored.put(s.getPluginId(), s.isEnabled()));
+        synchronized (enabled) {
+            enabled.clear();
+            enabled.putAll(stored);
+        }
+        snapshot = new Snapshot(List.copyOf(entries), List.copyOf(failed));
+    }
+
+    private boolean isEnabled(String id) {
+        synchronized (enabled) {
+            return enabled.getOrDefault(id, true);
+        }
+    }
+
+    /** First enabled plugin (ordered by id) whose supports() returns true. A plugin that throws counts as no. */
+    public Optional<FileTypePlugin> pick(FileSample sample) {
+        for (Entry e : snapshot.entries()) {
+            if (!isEnabled(e.id())) continue;
+            if (safeSupports(e, sample)) return Optional.of(e.plugin());
+        }
+        return Optional.empty();
+    }
+
+    private static boolean safeSupports(Entry e, FileSample sample) {
+        try {
+            return e.plugin().supports(sample);
+        } catch (Throwable t) {
+            if (t instanceof VirtualMachineError vme) throw vme;
+            log.warn("Plugin {} threw in supports() and is skipped for this file: {}", e.id(), t.toString());
+            return false;
+        }
+    }
+
+    public List<PluginInfo> list() {
+        Snapshot s = snapshot;
+        List<PluginInfo> out = new ArrayList<>();
+        for (Entry e : s.entries()) {
+            out.add(new PluginInfo(e.id(), e.name(), e.version(), e.builtin(), isEnabled(e.id()), null));
+        }
+        for (Failed f : s.failed()) out.add(new PluginInfo(f.id(), f.name(), null, false, false, f.error()));
+        out.sort(Comparator.comparing(PluginInfo::id));
+        return out;
+    }
+
+    public synchronized void setEnabled(String id, boolean value) {
+        Snapshot s = snapshot;
+        boolean known = s.entries().stream().anyMatch(e -> e.id().equals(id))
+                || s.failed().stream().anyMatch(f -> f.id().equals(id));
+        if (!known) throw new IllegalArgumentException("Unknown plugin id: " + id);
+        stateRepo.save(new PluginState(id, value));
+        synchronized (enabled) {
+            enabled.put(id, value);
+        }
+    }
+}
