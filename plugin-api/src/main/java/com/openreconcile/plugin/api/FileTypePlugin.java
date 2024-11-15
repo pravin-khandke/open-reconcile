@@ -1,6 +1,7 @@
 package com.openreconcile.plugin.api;
 
 import java.io.InputStream;
+import java.util.List;
 
 /**
  * Turns one bank file into the application's common records. Implementations are discovered with
@@ -17,6 +18,11 @@ public interface FileTypePlugin {
     String name();
 
     String version();
+
+    /** File name endings this plugin reads, for example {@code ".ach"}. Shown in the admin plugin list. */
+    default List<String> fileTypes() {
+        return List.of();
+    }
 
     /** True when this plugin can read the file. Look at the file name and the first bytes only. */
     boolean supports(FileSample sample);
