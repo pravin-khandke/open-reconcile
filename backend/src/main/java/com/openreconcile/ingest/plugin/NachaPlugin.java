@@ -25,6 +25,7 @@ public class NachaPlugin implements FileTypePlugin {
     @Override public String id() { return ID; }
     @Override public String name() { return "NACHA (ACH) file"; }
     @Override public String version() { return "1.0.0"; }
+    @Override public List<String> fileTypes() { return List.of(".ach", ".nacha"); }
 
     @Override
     public boolean supports(FileSample sample) {

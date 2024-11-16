@@ -45,6 +45,7 @@ public class TabularPlugin implements FileTypePlugin {
     @Override public String id() { return ID; }
     @Override public String name() { return "Tabular file (CSV, XLS, XLSX)"; }
     @Override public String version() { return "1.0.0"; }
+    @Override public List<String> fileTypes() { return List.of(".csv", ".xls", ".xlsx"); }
 
     @Override
     public boolean supports(FileSample sample) {

@@ -40,7 +40,7 @@ public class PluginLoader {
     private static final String SERVICE_FILE = "META-INF/services/" + FileTypePlugin.class.getName();
 
     /** A plugin instance with the identity it reported when it was loaded. */
-    record LoadedPlugin(FileTypePlugin plugin, String id, String name, String version) {}
+    record LoadedPlugin(FileTypePlugin plugin, String id, String name, String version, List<String> fileTypes) {}
 
     /** One jar file in the plugin folder, loaded or failed. */
     static final class LoadedJar {
@@ -200,7 +200,14 @@ public class PluginLoader {
                         FileTypePlugin plugin = p.get();
                         String id = plugin.id();
                         if (id == null || id.isBlank()) throw new IllegalStateException("plugin id is blank");
-                        found.add(new LoadedPlugin(plugin, id, plugin.name(), plugin.version()));
+                        List<String> types;
+                        try {
+                            List<String> declared = plugin.fileTypes();
+                            types = declared == null ? List.of() : List.copyOf(declared);
+                        } catch (RuntimeException e) {
+                            types = List.of();
+                        }
+                        found.add(new LoadedPlugin(plugin, id, plugin.name(), plugin.version(), types));
                     });
             if (found.isEmpty()) {
                 own.close();

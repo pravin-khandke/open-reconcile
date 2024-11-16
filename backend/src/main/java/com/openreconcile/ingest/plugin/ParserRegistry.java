@@ -23,7 +23,8 @@ import org.springframework.stereotype.Component;
 public class ParserRegistry {
     private static final Logger log = LoggerFactory.getLogger(ParserRegistry.class);
 
-    private record Entry(FileTypePlugin plugin, String id, String name, String version, boolean builtin) {}
+    private record Entry(FileTypePlugin plugin, String id, String name, String version, List<String> fileTypes,
+                         boolean builtin) {}
 
     private record Failed(String id, String name, String error) {}
 
@@ -53,9 +54,18 @@ public class ParserRegistry {
         }
     }
 
+    private static List<String> safeTypes(FileTypePlugin p) {
+        try {
+            List<String> t = p.fileTypes();
+            return t == null ? List.of() : List.copyOf(t);
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+    }
+
     private List<Entry> builtinEntries() {
         List<Entry> out = new ArrayList<>();
-        for (FileTypePlugin b : builtins) out.add(new Entry(b, b.id(), b.name(), b.version(), true));
+        for (FileTypePlugin b : builtins) out.add(new Entry(b, b.id(), b.name(), b.version(), safeTypes(b), true));
         return out;
     }
 
@@ -70,11 +80,12 @@ public class ParserRegistry {
                 failed.add(new Failed(jar.derivedId(), jar.fileName(), jar.error()));
             } else {
                 for (PluginLoader.LoadedPlugin p : jar.plugins()) {
-                    entries.add(new Entry(p.plugin(), p.id(), p.name(), p.version(), false));
+                    entries.add(new Entry(p.plugin(), p.id(), p.name(), p.version(), p.fileTypes(), false));
                 }
             }
         }
-        entries.sort(Comparator.comparing(Entry::id));
+        // Jar plugins are asked first so a bank specific plugin beats the generic built-ins.
+        entries.sort(Comparator.comparing(Entry::builtin).thenComparing(Entry::id));
         Map<String, Boolean> stored = new HashMap<>();
         stateRepo.findAll().forEach(s -> stored.put(s.getPluginId(), s.isEnabled()));
         synchronized (enabled) {
@@ -113,9 +124,9 @@ public class ParserRegistry {
         Snapshot s = snapshot;
         List<PluginInfo> out = new ArrayList<>();
         for (Entry e : s.entries()) {
-            out.add(new PluginInfo(e.id(), e.name(), e.version(), e.builtin(), isEnabled(e.id()), null));
+            out.add(new PluginInfo(e.id(), e.name(), e.version(), e.fileTypes(), e.builtin(), isEnabled(e.id()), null));
         }
-        for (Failed f : s.failed()) out.add(new PluginInfo(f.id(), f.name(), null, false, false, f.error()));
+        for (Failed f : s.failed()) out.add(new PluginInfo(f.id(), f.name(), null, List.of(), false, false, f.error()));
         out.sort(Comparator.comparing(PluginInfo::id));
         return out;
     }

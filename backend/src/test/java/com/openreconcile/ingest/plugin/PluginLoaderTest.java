@@ -38,60 +38,142 @@ class PluginLoaderTest extends AbstractPostgresTest {
         stateRepo.deleteAll();
     }
 
+    @Autowired NachaPlugin nacha;
+    @Autowired TabularPlugin tabular;
+
     private ParserRegistry registry() {
-        return new ParserRegistry(new PluginLoader(() -> pluginDir.toString()), List.of(), stateRepo);
+        return new ParserRegistry(new PluginLoader(() -> pluginDir.toString()), List.of(nacha, tabular), stateRepo);
+    }
+
+    private static List<PluginInfo> jarInfos(ParserRegistry r) {
+        return r.list().stream().filter(i -> !i.builtin()).toList();
     }
 
     private static FileSample sample(String name) {
         return new FileSample(name, "hello".getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Compiles a tiny plugin against the plugin-api classes and packs it into a jar in the plugin folder. */
-    private Path buildJar(String jarName, String id, String ext, boolean ctorThrows, boolean supportsThrows,
-                          boolean returnEntry) throws Exception {
-        String cls = "Plugin" + Math.abs(jarName.hashCode());
-        String src = """
-                package testplugin;
-                import com.openreconcile.plugin.api.*;
-                import java.io.InputStream;
-                import java.math.BigDecimal;
-                import java.time.LocalDate;
-                import java.util.List;
-                public class %1$s implements FileTypePlugin {
-                    public %1$s() { if (%4$b) throw new IllegalStateException("constructor boom"); }
-                    public String id() { return "%2$s"; }
-                    public String name() { return "Test plugin %2$s"; }
-                    public String version() { return "1.2.3"; }
-                    public boolean supports(FileSample s) {
-                        if (%5$b) throw new IllegalStateException("supports boom");
-                        return s.filename().endsWith("%3$s");
+    private static final String LIB_SOURCE = """
+            package testlib;
+            public class Greeter {
+                public static String greet(String who) { return "hello " + who; }
+            }
+            """;
+
+    private static final String PLUGIN_SOURCE = """
+            package testplugin;
+            import com.openreconcile.plugin.api.*;
+            import java.io.InputStream;
+            import java.math.BigDecimal;
+            import java.nio.file.*;
+            import java.time.LocalDate;
+            import java.util.*;
+            public class @CLS@ implements FileTypePlugin {
+                static final String MODE = "@MODE@";
+                public @CLS@() { if (MODE.equals("ctor-throws")) throw new IllegalStateException("constructor boom"); }
+                public String id() { return "@ID@"; }
+                public String name() { return "Test plugin @ID@"; }
+                public String version() { return "1.2.3"; }
+                public List<String> fileTypes() { return List.of("@EXT@"); }
+                private boolean recurse(int n) { return recurse(n + 1) && n > 0; }
+                public boolean supports(FileSample s) {
+                    if (MODE.equals("supports-throws")) throw new IllegalStateException("supports boom");
+                    if (MODE.equals("supports-recurse")) return recurse(0);
+                    if (MODE.equals("supports-hang")) {
+                        try { Thread.sleep(60000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                        return false;
                     }
-                    public ParseResult parse(InputStream in, ParseContext ctx) {
-                        PaymentRecord p = new PaymentRecord(new BigDecimal("10.00"), "USD", LocalDate.of(2025, 1, 2),
-                                "REF1", null, null, "test", "payer", Direction.CREDIT, %6$b, null, "STATEMENT");
-                        return ParseResult.ofPayments(List.of(p));
-                    }
+                    return s.filename().endsWith("@EXT@");
                 }
-                """.formatted(cls, id, ext, ctorThrows, supportsThrows, returnEntry);
-        Path srcDir = Files.createDirectories(work.resolve(jarName + "-src/testplugin"));
-        Path java = srcDir.resolve(cls + ".java");
+                public ParseResult parse(InputStream in, ParseContext ctx) throws ParseException {
+                    if (MODE.equals("parse-runtime")) throw new IllegalStateException("kaboom");
+                    if (MODE.equals("parse-linkage")) throw new NoClassDefFoundError("missing/Thing");
+                    List<String> warnings = new ArrayList<>();
+                    if (MODE.equals("probe")) {
+                        for (String n : ctx.options().getOrDefault("probes", "").split(",")) {
+                            try { Class.forName(n, false, getClass().getClassLoader()); warnings.add("ok:" + n); }
+                            catch (ClassNotFoundException e) { warnings.add("cnf:" + n); }
+                        }
+                        warnings.add("tccl:" + (Thread.currentThread().getContextClassLoader() == getClass().getClassLoader()));
+                    }
+                    if (MODE.equals("block")) {
+                        try {
+                            Path gate = Path.of(ctx.options().get("gate"));
+                            Files.writeString(Path.of(gate + ".started"), "x");
+                            for (int i = 0; i < 500 && !Files.exists(gate); i++) Thread.sleep(20);
+                        } catch (Exception e) { throw new ParseException("block failed: " + e, 0, e); }
+                        warnings.add(Helper.hello());
+                    }
+                    if (MODE.equals("lib")) warnings.add(testlib.Greeter.greet("x"));
+                    BigDecimal amount = new BigDecimal("10.00");
+                    if (MODE.equals("invalid-record")) amount = null;
+                    if (MODE.equals("negative-credit")) amount = new BigDecimal("-5.00");
+                    PaymentRecord p = new PaymentRecord(amount, "USD", LocalDate.of(2025, 1, 2), "REF1", null, null,
+                            "test", "payer", Direction.CREDIT, MODE.equals("return-entry"), null, "STATEMENT");
+                    return new ParseResult(List.of(p), null, null, warnings);
+                }
+                static class Helper { static String hello() { return "helper-loaded"; } }
+            }
+            """;
+
+    private Path buildJar(String jarName, String id, String ext, String mode) throws Exception {
+        return buildJar(jarName, id, ext, mode, false);
+    }
+
+    /** Compiles a tiny plugin against the plugin-api classes and packs it into a jar in the plugin folder. */
+    private Path buildJar(String jarName, String id, String ext, String mode, boolean bundleApi) throws Exception {
+        String cls = "Plugin" + Math.abs(jarName.hashCode());
+        String src = PLUGIN_SOURCE.replace("@CLS@", cls).replace("@ID@", id).replace("@EXT@", ext)
+                .replace("@MODE@", mode);
+        Path srcDir = Files.createDirectories(work.resolve(jarName + "-src"));
+        Path java = Files.createDirectories(srcDir.resolve("testplugin")).resolve(cls + ".java");
         Files.writeString(java, src);
+        Path lib = Files.createDirectories(srcDir.resolve("testlib")).resolve("Greeter.java");
+        Files.writeString(lib, LIB_SOURCE);
         Path classes = Files.createDirectories(work.resolve(jarName + "-classes"));
-        String apiPath = Path.of(FileTypePlugin.class.getProtectionDomain().getCodeSource().getLocation().toURI())
-                .toString();
+        Path apiLocation = Path.of(FileTypePlugin.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-        int rc = compiler.run(null, null, null, "-classpath", apiPath, "-d", classes.toString(), java.toString());
+        int rc = compiler.run(null, null, null, "-classpath", apiLocation.toString(), "-d", classes.toString(),
+                java.toString(), lib.toString());
         assertThat(rc).isZero();
         Path jar = pluginDir.resolve(jarName);
         try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
             out.putNextEntry(new JarEntry("META-INF/services/" + FileTypePlugin.class.getName()));
             out.write(("testplugin." + cls + "\n").getBytes(StandardCharsets.UTF_8));
             out.closeEntry();
-            out.putNextEntry(new JarEntry("testplugin/" + cls + ".class"));
-            out.write(Files.readAllBytes(classes.resolve("testplugin/" + cls + ".class")));
-            out.closeEntry();
+            try (var files = Files.walk(classes)) {
+                for (Path f : files.filter(Files::isRegularFile).toList()) {
+                    out.putNextEntry(new JarEntry(classes.relativize(f).toString().replace('\\', '/')));
+                    out.write(Files.readAllBytes(f));
+                    out.closeEntry();
+                }
+            }
+            if (bundleApi) copyApiClasses(apiLocation, out);
         }
         return jar;
+    }
+
+    /** Puts a private copy of the plugin-api classes into the jar, as a careless plugin author might. */
+    private static void copyApiClasses(Path apiLocation, JarOutputStream out) throws IOException {
+        String prefix = "com/openreconcile/plugin/api/";
+        if (Files.isDirectory(apiLocation)) {
+            try (var files = Files.walk(apiLocation.resolve(prefix))) {
+                for (Path f : files.filter(Files::isRegularFile).toList()) {
+                    out.putNextEntry(new JarEntry(apiLocation.relativize(f).toString().replace('\\', '/')));
+                    out.write(Files.readAllBytes(f));
+                    out.closeEntry();
+                }
+            }
+        } else {
+            try (java.util.jar.JarFile jf = new java.util.jar.JarFile(apiLocation.toFile())) {
+                for (var e : java.util.Collections.list(jf.entries())) {
+                    if (!e.getName().startsWith(prefix) || e.isDirectory()) continue;
+                    out.putNextEntry(new JarEntry(e.getName()));
+                    out.write(jf.getInputStream(e).readAllBytes());
+                    out.closeEntry();
+                }
+            }
+        }
     }
 
     private static PluginInfo info(ParserRegistry r, String id) {
@@ -100,7 +182,7 @@ class PluginLoaderTest extends AbstractPostgresTest {
 
     @Test
     void loads_test_plugin_jar_from_folder() throws Exception {
-        buildJar("alpha.jar", "alpha", ".alp", false, false, false);
+        buildJar("alpha.jar", "alpha", ".alp", "normal");
         ParserRegistry r = registry();
         r.reload();
 
@@ -115,7 +197,7 @@ class PluginLoaderTest extends AbstractPostgresTest {
     @Test
     void broken_jar_listed_with_error_and_app_still_starts() throws Exception {
         Files.writeString(pluginDir.resolve("garbage.jar"), "this is not a zip file");
-        buildJar("good.jar", "good", ".good", false, false, false);
+        buildJar("good.jar", "good", ".good", "normal");
         ParserRegistry r = registry();
         r.reload();
 
@@ -128,8 +210,8 @@ class PluginLoaderTest extends AbstractPostgresTest {
 
     @Test
     void registry_picks_plugin_by_supports() throws Exception {
-        buildJar("alpha.jar", "alpha", ".alp", false, false, false);
-        buildJar("beta.jar", "beta", ".bet", false, false, false);
+        buildJar("alpha.jar", "alpha", ".alp", "normal");
+        buildJar("beta.jar", "beta", ".bet", "normal");
         ParserRegistry r = registry();
         r.reload();
 
@@ -140,8 +222,8 @@ class PluginLoaderTest extends AbstractPostgresTest {
 
     @Test
     void ties_are_broken_by_plugin_id() throws Exception {
-        buildJar("zed.jar", "zed", ".same", false, false, false);
-        buildJar("aaa.jar", "aaa", ".same", false, false, false);
+        buildJar("zed.jar", "zed", ".same", "normal");
+        buildJar("aaa.jar", "aaa", ".same", "normal");
         ParserRegistry r = registry();
         r.reload();
 
@@ -150,7 +232,7 @@ class PluginLoaderTest extends AbstractPostgresTest {
 
     @Test
     void disabled_plugin_is_not_picked() throws Exception {
-        buildJar("alpha.jar", "alpha", ".alp", false, false, false);
+        buildJar("alpha.jar", "alpha", ".alp", "normal");
         ParserRegistry r = registry();
         r.reload();
 
@@ -173,7 +255,7 @@ class PluginLoaderTest extends AbstractPostgresTest {
 
     @Test
     void disabled_state_persists_across_registry_instances() throws Exception {
-        buildJar("alpha.jar", "alpha", ".alp", false, false, false);
+        buildJar("alpha.jar", "alpha", ".alp", "normal");
         ParserRegistry first = registry();
         first.reload();
         first.setEnabled("alpha", false);
@@ -187,8 +269,8 @@ class PluginLoaderTest extends AbstractPostgresTest {
 
     @Test
     void duplicate_plugin_id_second_jar_reports_error_and_first_still_works() throws Exception {
-        buildJar("one.jar", "dup", ".dup", false, false, false);
-        buildJar("two.jar", "dup", ".dup", false, false, false);
+        buildJar("one.jar", "dup", ".dup", "normal");
+        buildJar("two.jar", "dup", ".dup", "normal");
         ParserRegistry r = registry();
         r.reload();
 
@@ -201,7 +283,7 @@ class PluginLoaderTest extends AbstractPostgresTest {
 
     @Test
     void jar_whose_constructor_throws_is_reported() throws Exception {
-        buildJar("boom.jar", "boom", ".boom", true, false, false);
+        buildJar("boom.jar", "boom", ".boom", "ctor-throws");
         ParserRegistry r = registry();
         r.reload();
 
@@ -229,21 +311,21 @@ class PluginLoaderTest extends AbstractPostgresTest {
         ParserRegistry r = registry();
         r.reload();
 
-        assertThat(r.list()).isEmpty();
+        assertThat(jarInfos(r)).isEmpty();
     }
 
     @Test
     void missing_plugin_folder_is_not_an_error() {
         ParserRegistry r = new ParserRegistry(new PluginLoader(() -> pluginDir.resolve("absent").toString()),
-                List.of(), stateRepo);
+                List.of(nacha, tabular), stateRepo);
         r.reload();
-        assertThat(r.list()).isEmpty();
+        assertThat(jarInfos(r)).isEmpty();
     }
 
     @Test
     void plugin_whose_supports_throws_is_skipped() throws Exception {
-        buildJar("angry.jar", "angry", ".x", false, true, false);
-        buildJar("calm.jar", "calm", ".x", false, false, false);
+        buildJar("angry.jar", "angry", ".x", "supports-throws");
+        buildJar("calm.jar", "calm", ".x", "normal");
         ParserRegistry r = registry();
         r.reload();
 
@@ -252,7 +334,7 @@ class PluginLoaderTest extends AbstractPostgresTest {
 
     @Test
     void reload_picks_up_new_jar_and_drops_removed_one_and_closes_its_loader() throws Exception {
-        buildJar("alpha.jar", "alpha", ".alp", false, false, false);
+        buildJar("alpha.jar", "alpha", ".alp", "normal");
         PluginLoader loader = new PluginLoader(() -> pluginDir.toString());
         ParserRegistry r = new ParserRegistry(loader, List.of(), stateRepo);
         r.reload();
@@ -260,7 +342,7 @@ class PluginLoaderTest extends AbstractPostgresTest {
         assertThat(before).hasSize(1);
         PluginLoader.LoadedJar alpha = before.get(0);
 
-        buildJar("beta.jar", "beta", ".bet", false, false, false);
+        buildJar("beta.jar", "beta", ".bet", "normal");
         r.reload();
         assertThat(r.pick(sample("f.bet"))).isPresent();
         assertThat(alpha.isClosed()).isFalse();
@@ -269,13 +351,13 @@ class PluginLoaderTest extends AbstractPostgresTest {
         Files.delete(pluginDir.resolve("alpha.jar"));
         r.reload();
         assertThat(r.pick(sample("f.alp"))).isEmpty();
-        assertThat(r.list()).extracting(PluginInfo::id).containsExactly("beta");
+        assertThat(jarInfos(r)).extracting(PluginInfo::id).containsExactly("beta");
         assertThat(alpha.isClosed()).isTrue();
     }
 
     @Test
     void plugin_returned_return_entry_is_flagged() throws Exception {
-        buildJar("ret.jar", "ret", ".ret", false, false, true);
+        buildJar("ret.jar", "ret", ".ret", "return-entry");
         ParserRegistry r = registry();
         r.reload();
 
@@ -300,5 +382,35 @@ class PluginLoaderTest extends AbstractPostgresTest {
         bytes[0] = 9;
         assertThat(s.firstBytes()[0]).isEqualTo((byte) 1);
         assertThat(new ParseContext(Map.of("a", "b")).option("a")).isEqualTo("b");
+    }
+
+    @Test
+    void jar_plugin_for_csv_wins_over_builtin_tabular() throws Exception {
+        buildJar("zz.jar", "zz-bank", ".csv", "normal");
+        ParserRegistry r = registry();
+        r.reload();
+
+        assertThat(r.pick(sample("statement.csv")).orElseThrow().id()).isEqualTo("zz-bank");
+    }
+
+    @Test
+    void disabled_jar_plugin_falls_through_to_tabular() throws Exception {
+        buildJar("zz.jar", "zz-bank", ".csv", "normal");
+        ParserRegistry r = registry();
+        r.reload();
+        r.setEnabled("zz-bank", false);
+
+        assertThat(r.pick(sample("statement.csv")).orElseThrow().id()).isEqualTo("tabular");
+    }
+
+    @Test
+    void list_shows_supported_file_types() throws Exception {
+        buildJar("zz.jar", "zz-bank", ".zzb", "normal");
+        ParserRegistry r = registry();
+        r.reload();
+
+        assertThat(info(r, "zz-bank").fileTypes()).containsExactly(".zzb");
+        assertThat(info(r, "nacha").fileTypes()).containsExactly(".ach", ".nacha");
+        assertThat(info(r, "tabular").fileTypes()).containsExactly(".csv", ".xls", ".xlsx");
     }
 }
