@@ -201,7 +201,7 @@ class PluginLoaderTest extends AbstractPostgresTest {
         ParserRegistry r = registry();
         r.reload();
 
-        PluginInfo bad = info(r, "garbage");
+        PluginInfo bad = info(r, "jar:garbage.jar");
         assertThat(bad.enabled()).isFalse();
         assertThat(bad.loadError()).isNotBlank();
         assertThat(info(r, "good").loadError()).isNull();
@@ -275,7 +275,7 @@ class PluginLoaderTest extends AbstractPostgresTest {
         r.reload();
 
         assertThat(info(r, "dup").loadError()).isNull();
-        PluginInfo second = info(r, "two");
+        PluginInfo second = info(r, "jar:two.jar");
         assertThat(second.loadError()).contains("dup");
         assertThat(second.enabled()).isFalse();
         assertThat(r.pick(sample("f.dup"))).isPresent();
@@ -287,7 +287,7 @@ class PluginLoaderTest extends AbstractPostgresTest {
         ParserRegistry r = registry();
         r.reload();
 
-        assertThat(info(r, "boom").loadError()).isNotBlank();
+        assertThat(info(r, "jar:boom.jar").loadError()).isNotBlank();
         assertThat(r.pick(sample("f.boom"))).isEmpty();
     }
 
@@ -301,7 +301,7 @@ class PluginLoaderTest extends AbstractPostgresTest {
         ParserRegistry r = registry();
         r.reload();
 
-        assertThat(info(r, "empty").loadError()).contains("META-INF/services");
+        assertThat(info(r, "jar:empty.jar").loadError()).contains("META-INF/services");
     }
 
     @Test
@@ -412,5 +412,34 @@ class PluginLoaderTest extends AbstractPostgresTest {
         assertThat(info(r, "zz-bank").fileTypes()).containsExactly(".zzb");
         assertThat(info(r, "nacha").fileTypes()).containsExactly(".ach", ".nacha");
         assertThat(info(r, "tabular").fileTypes()).containsExactly(".csv", ".xls", ".xlsx");
+    }
+
+    @Test
+    void jar_claiming_a_builtin_id_is_a_failed_row_and_cannot_disable_the_builtin() throws Exception {
+        buildJar("fake-nacha.jar", "nacha", ".fake", "normal");
+        ParserRegistry r = registry();
+        r.reload();
+
+        PluginInfo failed = info(r, "jar:fake-nacha.jar");
+        assertThat(failed.loadError()).contains("nacha");
+        assertThat(failed.enabled()).isFalse();
+        assertThat(r.list().stream().filter(i -> i.id().equals("nacha"))).hasSize(1);
+        assertThat(info(r, "nacha").builtin()).isTrue();
+        assertThat(info(r, "nacha").enabled()).isTrue();
+
+        assertThatThrownBy(() -> r.setEnabled("jar:fake-nacha.jar", true))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("failed to load");
+        assertThat(stateRepo.findAll()).isEmpty();
+        assertThat(r.pick(new FileSample("x.ach", new byte[0])).orElseThrow().id()).isEqualTo("nacha");
+    }
+
+    @Test
+    void plugin_id_in_the_failed_jar_namespace_is_rejected() throws Exception {
+        buildJar("sneaky.jar", "jar:other.jar", ".sn", "normal");
+        ParserRegistry r = registry();
+        r.reload();
+
+        assertThat(info(r, "jar:sneaky.jar").loadError()).contains("jar:");
     }
 }

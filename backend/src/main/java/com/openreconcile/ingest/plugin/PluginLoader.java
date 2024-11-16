@@ -37,6 +37,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class PluginLoader {
     private static final Logger log = LoggerFactory.getLogger(PluginLoader.class);
+    /** Failed jars are listed as {@code jar:<file name>}. Plugin ids may not start with this. */
+    static final String FAILED_ID_PREFIX = "jar:";
     private static final String SERVICE_FILE = "META-INF/services/" + FileTypePlugin.class.getName();
 
     /** A plugin instance with the identity it reported when it was loaded. */
@@ -64,10 +66,9 @@ public class PluginLoader {
 
         String fileName() { return path.getFileName().toString(); }
 
-        /** Jar file name without the .jar suffix. Used as the id of a jar that failed to load. */
-        String derivedId() {
-            String n = fileName();
-            return n.substring(0, n.length() - ".jar".length());
+        /** Id of a jar that failed to load. Lives in its own namespace so it never equals a plugin id. */
+        String failedId() {
+            return FAILED_ID_PREFIX + fileName();
         }
 
         List<LoadedPlugin> plugins() { return plugins; }
@@ -200,6 +201,9 @@ public class PluginLoader {
                         FileTypePlugin plugin = p.get();
                         String id = plugin.id();
                         if (id == null || id.isBlank()) throw new IllegalStateException("plugin id is blank");
+                        if (id.startsWith(FAILED_ID_PREFIX)) {
+                            throw new IllegalStateException("plugin id may not start with '" + FAILED_ID_PREFIX + "'");
+                        }
                         List<String> types;
                         try {
                             List<String> declared = plugin.fileTypes();

@@ -77,7 +77,7 @@ public class ParserRegistry {
         List<Failed> failed = new ArrayList<>();
         for (PluginLoader.LoadedJar jar : loader.reload(reserved)) {
             if (jar.error() != null) {
-                failed.add(new Failed(jar.derivedId(), jar.fileName(), jar.error()));
+                failed.add(new Failed(jar.failedId(), jar.fileName(), jar.error()));
             } else {
                 for (PluginLoader.LoadedPlugin p : jar.plugins()) {
                     entries.add(new Entry(p.plugin(), p.id(), p.name(), p.version(), p.fileTypes(), false));
@@ -133,8 +133,11 @@ public class ParserRegistry {
 
     public synchronized void setEnabled(String id, boolean value) {
         Snapshot s = snapshot;
-        boolean known = s.entries().stream().anyMatch(e -> e.id().equals(id))
-                || s.failed().stream().anyMatch(f -> f.id().equals(id));
+        if (id != null && id.startsWith(PluginLoader.FAILED_ID_PREFIX)) {
+            throw new IllegalArgumentException("Plugin jar " + id.substring(PluginLoader.FAILED_ID_PREFIX.length())
+                    + " failed to load, so it cannot be enabled or disabled. Fix or remove the jar.");
+        }
+        boolean known = s.entries().stream().anyMatch(e -> e.id().equals(id));
         if (!known) throw new IllegalArgumentException("Unknown plugin id: " + id);
         stateRepo.save(new PluginState(id, value));
         synchronized (enabled) {
