@@ -28,8 +28,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * Loads plugin jars from the PLUGIN_PATH folder. Each jar gets its own class loader whose parent is the
- * backend class loader, so the plugin-api classes are shared. A jar that cannot be loaded is kept as a
+ * Loads plugin jars from the PLUGIN_PATH folder. Each jar gets its own class loader. Its parent is a
+ * filtering loader that shows only the JDK, the plugin-api classes and SLF4J, so a plugin bundles its own
+ * libraries and cannot see Spring or other backend classes. A jar that cannot be loaded is kept as a
  * failed entry with an error message and never stops the application.
  *
  * <p>Plugins run inside this process with full JVM permissions. Only install plugins you trust.
@@ -92,6 +93,7 @@ public class PluginLoader {
     }
 
     private final Supplier<String> pathSupplier;
+    private final ClassLoader parent = new PluginParentLoader(PluginLoader.class.getClassLoader());
     private List<LoadedJar> jars = List.of();
 
     @Autowired
@@ -192,7 +194,7 @@ public class PluginLoader {
             } catch (IOException e) {
                 return failedLogged(file, mtime, size, "not a readable jar file: " + e.getMessage());
             }
-            loader = new URLClassLoader(new URL[] {file.toUri().toURL()}, PluginLoader.class.getClassLoader());
+            loader = new URLClassLoader(new URL[] {file.toUri().toURL()}, parent);
             final URLClassLoader own = loader;
             List<LoadedPlugin> found = new ArrayList<>();
             ServiceLoader.load(FileTypePlugin.class, own).stream()

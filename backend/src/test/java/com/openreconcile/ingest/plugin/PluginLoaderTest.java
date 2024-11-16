@@ -442,4 +442,52 @@ class PluginLoaderTest extends AbstractPostgresTest {
 
         assertThat(info(r, "jar:sneaky.jar").loadError()).contains("jar:");
     }
+
+    @Test
+    void plugin_sees_only_jdk_plugin_api_slf4j_and_its_own_classes() throws Exception {
+        buildJar("probe.jar", "probe", ".prb", "probe");
+        ParserRegistry r = registry();
+        r.reload();
+        String probes = String.join(",", "org.springframework.stereotype.Component",
+                "com.openreconcile.ingest.plugin.ParserRegistry", "com.openreconcile.admin.SettingsService",
+                "org.apache.poi.ss.usermodel.Workbook", "com.openreconcile.plugin.api.Direction", "java.util.List",
+                "javax.tools.JavaCompiler", "org.slf4j.Logger", "testlib.Greeter");
+
+        ParseResult res = r.pick(sample("f.prb")).orElseThrow().parse(new ByteArrayInputStream(new byte[0]),
+                new ParseContext(Map.of("probes", probes)));
+
+        assertThat(res.warnings()).containsSubsequence(
+                "cnf:org.springframework.stereotype.Component",
+                "cnf:com.openreconcile.ingest.plugin.ParserRegistry",
+                "cnf:com.openreconcile.admin.SettingsService",
+                "cnf:org.apache.poi.ss.usermodel.Workbook",
+                "ok:com.openreconcile.plugin.api.Direction",
+                "ok:java.util.List",
+                "ok:javax.tools.JavaCompiler",
+                "ok:org.slf4j.Logger",
+                "ok:testlib.Greeter");
+    }
+
+    @Test
+    void jar_bundling_its_own_library_works() throws Exception {
+        buildJar("lib.jar", "lib", ".lib", "lib");
+        ParserRegistry r = registry();
+        r.reload();
+
+        ParseResult res = r.pick(sample("f.lib")).orElseThrow().parse(new ByteArrayInputStream(new byte[0]),
+                ParseContext.empty());
+        assertThat(res.warnings()).contains("hello x");
+    }
+
+    @Test
+    void jar_bundling_its_own_plugin_api_still_resolves_the_backend_interface() throws Exception {
+        buildJar("fat.jar", "fat", ".fat", "normal", true);
+        ParserRegistry r = registry();
+        r.reload();
+
+        assertThat(info(r, "fat").loadError()).isNull();
+        ParseResult res = r.pick(sample("f.fat")).orElseThrow().parse(new ByteArrayInputStream(new byte[0]),
+                ParseContext.empty());
+        assertThat(res.payments()).hasSize(1);
+    }
 }
