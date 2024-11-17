@@ -109,6 +109,7 @@ final class GuardedPlugin implements FileTypePlugin {
     }
 
     private boolean callSupports(FileSample sample) {
+        if (jar != null && !jar.acquire()) return false;
         Thread t = Thread.currentThread();
         ClassLoader previous = t.getContextClassLoader();
         try {
@@ -116,11 +117,15 @@ final class GuardedPlugin implements FileTypePlugin {
             return delegate.supports(sample);
         } finally {
             t.setContextClassLoader(previous);
+            if (jar != null) jar.release();
         }
     }
 
     @Override
     public ParseResult parse(InputStream in, ParseContext ctx) throws ParseException {
+        if (jar != null && !jar.acquire()) {
+            throw new ParseException("Plugin '" + id + "' was unloaded, run the import again");
+        }
         Thread t = Thread.currentThread();
         ClassLoader previous = t.getContextClassLoader();
         ParseResult result;
@@ -134,6 +139,7 @@ final class GuardedPlugin implements FileTypePlugin {
             throw new ParseException("Plugin '" + id + "' failed: " + th, 0, th);
         } finally {
             t.setContextClassLoader(previous);
+            if (jar != null) jar.release();
         }
         return validate(result);
     }

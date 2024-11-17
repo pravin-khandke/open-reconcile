@@ -54,6 +54,8 @@ public class PluginLoader {
         private final List<LoadedPlugin> plugins;
         private final String error;
         private volatile boolean closed;
+        private int inFlight;
+        private boolean closeRequested;
 
         private LoadedJar(Path path, long lastModified, long size, URLClassLoader loader,
                           List<LoadedPlugin> plugins, String error) {
@@ -81,7 +83,32 @@ public class PluginLoader {
             return this.lastModified == lastModified && this.size == size;
         }
 
+        /** Marks a call into the plugin as started. False when the jar was already unloaded. */
+        synchronized boolean acquire() {
+            if (closed || closeRequested) return false;
+            inFlight++;
+            return true;
+        }
+
+        void release() {
+            boolean closeNow;
+            synchronized (this) {
+                inFlight--;
+                closeNow = closeRequested && inFlight == 0;
+            }
+            if (closeNow) doClose();
+        }
+
+        /** Closes the class loader now, or as soon as the last call into the plugin has finished. */
         void close() {
+            synchronized (this) {
+                closeRequested = true;
+                if (inFlight > 0) return;
+            }
+            doClose();
+        }
+
+        private void doClose() {
             closed = true;
             if (loader != null) {
                 try {

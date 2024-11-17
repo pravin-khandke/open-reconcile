@@ -607,4 +607,39 @@ class PluginLoaderTest extends AbstractPostgresTest {
         assertThatThrownBy(() -> guard.parse(new ByteArrayInputStream(new byte[0]), ParseContext.empty()))
                 .isInstanceOf(ParseException.class).hasMessageContaining("big").hasMessageContaining("too many");
     }
+
+    @Test
+    void reload_during_an_in_flight_parse_does_not_break_that_parse() throws Exception {
+        buildJar("blk.jar", "blk", ".blk", "block");
+        PluginLoader loader = new PluginLoader(() -> pluginDir.toString());
+        ParserRegistry r = new ParserRegistry(loader, List.of(nacha, tabular), stateRepo);
+        r.reload();
+        PluginLoader.LoadedJar blk = loader.snapshot().get(0);
+        Path gate = work.resolve("gate");
+        Path started = work.resolve("gate.started");
+        FileTypePlugin plugin = r.pick(sample("f.blk")).orElseThrow();
+
+        java.util.concurrent.CompletableFuture<ParseResult> parse = java.util.concurrent.CompletableFuture
+                .supplyAsync(() -> {
+                    try {
+                        return plugin.parse(new ByteArrayInputStream(new byte[0]),
+                                new ParseContext(Map.of("gate", gate.toString())));
+                    } catch (ParseException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+        for (int i = 0; i < 500 && !Files.exists(started); i++) Thread.sleep(20);
+        assertThat(started).exists();
+
+        Files.delete(pluginDir.resolve("blk.jar"));
+        r.reload();
+        assertThat(blk.isClosed()).as("loader must stay open while a parse is running").isFalse();
+
+        Files.writeString(gate, "go");
+        ParseResult res = parse.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        assertThat(res.warnings()).contains("helper-loaded");
+        assertThat(blk.isClosed()).isTrue();
+        assertThatThrownBy(() -> plugin.parse(new ByteArrayInputStream(new byte[0]), ParseContext.empty()))
+                .isInstanceOf(ParseException.class).hasMessageContaining("blk").hasMessageContaining("unloaded");
+    }
 }
