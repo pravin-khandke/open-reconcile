@@ -72,6 +72,7 @@ public class PluginLoader {
             return FAILED_ID_PREFIX + fileName();
         }
 
+        ClassLoader classLoader() { return loader; }
         List<LoadedPlugin> plugins() { return plugins; }
         String error() { return error; }
         boolean isClosed() { return closed; }
@@ -228,7 +229,7 @@ public class PluginLoader {
             }
             return new LoadedJar(file, mtime, size, loader, List.copyOf(found), null);
         } catch (Throwable t) {
-            if (t instanceof VirtualMachineError vme) throw vme;
+            if (GuardedPlugin.isFatal(t)) throw (Error) t;
             if (loader != null) {
                 try {
                     loader.close();

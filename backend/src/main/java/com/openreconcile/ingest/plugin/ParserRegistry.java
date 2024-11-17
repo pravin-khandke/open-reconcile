@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
 public class ParserRegistry {
     private static final Logger log = LoggerFactory.getLogger(ParserRegistry.class);
 
-    private record Entry(FileTypePlugin plugin, String id, String name, String version, List<String> fileTypes,
+    private record Entry(GuardedPlugin plugin, String id, String name, String version, List<String> fileTypes,
                          boolean builtin) {}
 
     private record Failed(String id, String name, String error) {}
@@ -34,6 +34,7 @@ public class ParserRegistry {
     private final List<FileTypePlugin> builtins;
     private final PluginStateRepository stateRepo;
     private final Map<String, Boolean> enabled = new HashMap<>();
+    private volatile long supportsTimeoutMillis = 3000;
     private volatile Snapshot snapshot = new Snapshot(List.of(), List.of());
 
     public ParserRegistry(PluginLoader loader, List<FileTypePlugin> builtins, PluginStateRepository stateRepo) {
@@ -42,13 +43,18 @@ public class ParserRegistry {
         this.stateRepo = stateRepo;
     }
 
+    /** How long a plugin may take to answer supports() before it is skipped. Tests shorten it. */
+    void setSupportsTimeoutMillis(long millis) {
+        this.supportsTimeoutMillis = millis;
+    }
+
     /** Loads the plugins at startup. A problem here is logged and never stops the application. */
     @PostConstruct
     void init() {
         try {
             reload();
         } catch (Throwable t) {
-            if (t instanceof VirtualMachineError vme) throw vme;
+            if (GuardedPlugin.isFatal(t)) throw (Error) t;
             log.error("Plugin loading failed, continuing with the built-in plugins only: {}", t.toString());
             snapshot = new Snapshot(builtinEntries(), List.of());
         }
@@ -65,7 +71,11 @@ public class ParserRegistry {
 
     private List<Entry> builtinEntries() {
         List<Entry> out = new ArrayList<>();
-        for (FileTypePlugin b : builtins) out.add(new Entry(b, b.id(), b.name(), b.version(), safeTypes(b), true));
+        for (FileTypePlugin b : builtins) {
+            List<String> types = safeTypes(b);
+            out.add(new Entry(new GuardedPlugin(b, b.id(), b.name(), b.version(), types, null,
+                    () -> supportsTimeoutMillis), b.id(), b.name(), b.version(), types, true));
+        }
         return out;
     }
 
@@ -80,7 +90,8 @@ public class ParserRegistry {
                 failed.add(new Failed(jar.failedId(), jar.fileName(), jar.error()));
             } else {
                 for (PluginLoader.LoadedPlugin p : jar.plugins()) {
-                    entries.add(new Entry(p.plugin(), p.id(), p.name(), p.version(), p.fileTypes(), false));
+                    entries.add(new Entry(new GuardedPlugin(p.plugin(), p.id(), p.name(), p.version(), p.fileTypes(),
+                            jar, () -> supportsTimeoutMillis), p.id(), p.name(), p.version(), p.fileTypes(), false));
                 }
             }
         }
@@ -101,23 +112,16 @@ public class ParserRegistry {
         }
     }
 
-    /** First enabled plugin (ordered by id) whose supports() returns true. A plugin that throws counts as no. */
+    /**
+     * First enabled plugin whose supports() returns true: jar plugins by id, then built-ins by id. The
+     * result is a guarded wrapper, so a failing plugin surfaces as a ParseException that names it.
+     */
     public Optional<FileTypePlugin> pick(FileSample sample) {
         for (Entry e : snapshot.entries()) {
             if (!isEnabled(e.id())) continue;
-            if (safeSupports(e, sample)) return Optional.of(e.plugin());
+            if (e.plugin().supports(sample)) return Optional.of(e.plugin());
         }
         return Optional.empty();
-    }
-
-    private static boolean safeSupports(Entry e, FileSample sample) {
-        try {
-            return e.plugin().supports(sample);
-        } catch (Throwable t) {
-            if (t instanceof VirtualMachineError vme) throw vme;
-            log.warn("Plugin {} threw in supports() and is skipped for this file: {}", e.id(), t.toString());
-            return false;
-        }
     }
 
     public List<PluginInfo> list() {

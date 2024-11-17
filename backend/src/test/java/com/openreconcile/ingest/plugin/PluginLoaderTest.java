@@ -2,6 +2,8 @@ package com.openreconcile.ingest.plugin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.openreconcile.plugin.api.CustomerRecord;
+import com.openreconcile.plugin.api.ParseException;
 
 import com.openreconcile.AbstractPostgresTest;
 import com.openreconcile.plugin.api.FileSample;
@@ -489,5 +491,120 @@ class PluginLoaderTest extends AbstractPostgresTest {
         ParseResult res = r.pick(sample("f.fat")).orElseThrow().parse(new ByteArrayInputStream(new byte[0]),
                 ParseContext.empty());
         assertThat(res.payments()).hasSize(1);
+    }
+
+    private static ParseResult parseWith(ParserRegistry r, String file) throws ParseException {
+        return r.pick(sample(file)).orElseThrow().parse(new ByteArrayInputStream(new byte[0]), ParseContext.empty());
+    }
+
+    @Test
+    void plugin_whose_supports_recurses_forever_does_not_break_pick_for_other_files() throws Exception {
+        buildJar("aaa.jar", "aaa", ".x", "supports-recurse");
+        buildJar("bbb.jar", "bbb", ".x", "normal");
+        ParserRegistry r = registry();
+        r.reload();
+
+        assertThat(r.pick(sample("f.x")).orElseThrow().id()).isEqualTo("bbb");
+        assertThat(r.pick(new FileSample("x.ach", new byte[0])).orElseThrow().id()).isEqualTo("nacha");
+    }
+
+    @Test
+    void plugin_whose_supports_hangs_is_skipped_after_the_time_limit() throws Exception {
+        buildJar("aaa.jar", "aaa", ".x", "supports-hang");
+        buildJar("bbb.jar", "bbb", ".x", "normal");
+        ParserRegistry r = registry();
+        r.setSupportsTimeoutMillis(200);
+        r.reload();
+
+        long start = System.nanoTime();
+        assertThat(r.pick(sample("f.x")).orElseThrow().id()).isEqualTo("bbb");
+        assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(5_000);
+        // the hung plugin is not asked again until the next reload
+        start = System.nanoTime();
+        assertThat(r.pick(sample("g.x")).orElseThrow().id()).isEqualTo("bbb");
+        assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(150);
+    }
+
+    @Test
+    void parse_that_throws_runtime_exception_comes_back_as_parse_exception_naming_the_plugin() throws Exception {
+        buildJar("pr.jar", "pr-plugin", ".pr", "parse-runtime");
+        ParserRegistry r = registry();
+        r.reload();
+
+        assertThatThrownBy(() -> parseWith(r, "f.pr")).isInstanceOf(ParseException.class)
+                .hasMessageContaining("pr-plugin").hasMessageContaining("kaboom");
+    }
+
+    @Test
+    void parse_that_throws_no_class_def_found_error_comes_back_as_parse_exception_naming_the_plugin() throws Exception {
+        buildJar("pl.jar", "pl-plugin", ".pl", "parse-linkage");
+        ParserRegistry r = registry();
+        r.reload();
+
+        assertThatThrownBy(() -> parseWith(r, "f.pl")).isInstanceOf(ParseException.class)
+                .hasMessageContaining("pl-plugin").hasMessageContaining("NoClassDefFoundError");
+    }
+
+    @Test
+    void invalid_records_are_rejected_with_plugin_id_and_index() throws Exception {
+        buildJar("inv.jar", "inv-plugin", ".inv", "invalid-record");
+        buildJar("neg.jar", "neg-plugin", ".neg", "negative-credit");
+        ParserRegistry r = registry();
+        r.reload();
+
+        assertThatThrownBy(() -> parseWith(r, "f.inv")).isInstanceOf(ParseException.class)
+                .hasMessageContaining("inv-plugin").hasMessageContaining("index 0").hasMessageContaining("amount");
+        assertThatThrownBy(() -> parseWith(r, "f.neg")).isInstanceOf(ParseException.class)
+                .hasMessageContaining("neg-plugin").hasMessageContaining("negative");
+    }
+
+    @Test
+    void thread_context_class_loader_is_the_plugins_during_parse_and_restored_after() throws Exception {
+        buildJar("probe.jar", "probe", ".prb", "probe");
+        ParserRegistry r = registry();
+        r.reload();
+        ClassLoader sentinel = new ClassLoader(null) {};
+        Thread t = Thread.currentThread();
+        ClassLoader before = t.getContextClassLoader();
+        t.setContextClassLoader(sentinel);
+        try {
+            ParseResult res = r.pick(sample("f.prb")).orElseThrow().parse(new ByteArrayInputStream(new byte[0]),
+                    new ParseContext(Map.of("probes", "java.util.List")));
+            assertThat(res.warnings()).contains("tccl:true");
+            assertThat(t.getContextClassLoader()).isSameAs(sentinel);
+        } finally {
+            t.setContextClassLoader(before);
+        }
+    }
+
+    @Test
+    void tccl_is_restored_even_when_parse_fails() throws Exception {
+        buildJar("pr.jar", "pr-plugin", ".pr", "parse-runtime");
+        ParserRegistry r = registry();
+        r.reload();
+        ClassLoader before = Thread.currentThread().getContextClassLoader();
+
+        assertThatThrownBy(() -> parseWith(r, "f.pr")).isInstanceOf(ParseException.class);
+
+        assertThat(Thread.currentThread().getContextClassLoader()).isSameAs(before);
+    }
+
+    @Test
+    void results_above_the_record_cap_are_rejected() {
+        FileTypePlugin big = new FileTypePlugin() {
+            public String id() { return "big"; }
+            public String name() { return "big"; }
+            public String version() { return "1"; }
+            public boolean supports(FileSample s) { return true; }
+            public ParseResult parse(java.io.InputStream in, ParseContext ctx) {
+                List<CustomerRecord> many = new java.util.ArrayList<>();
+                for (int i = 0; i <= GuardedPlugin.MAX_RECORDS; i++) many.add(new CustomerRecord("c" + i, "n"));
+                return new ParseResult(null, null, many, null);
+            }
+        };
+        GuardedPlugin guard = new GuardedPlugin(big, "big", "big", "1", List.of(), null, () -> 1000);
+
+        assertThatThrownBy(() -> guard.parse(new ByteArrayInputStream(new byte[0]), ParseContext.empty()))
+                .isInstanceOf(ParseException.class).hasMessageContaining("big").hasMessageContaining("too many");
     }
 }
