@@ -5,21 +5,43 @@ into payment, invoice or customer records. The core application does not change.
 
 ## Trust and limits
 
-Plugins run inside the application process with full JVM permissions. There is no sandbox. Install
-only plugins you trust. By design a plugin can only return records: it gets no database access, no
-Spring context and no approval access. What it returns goes through the normal import pipeline, so it
-cannot skip duplicate detection or human review.
+Plugins are not sandboxed. A plugin runs inside the application process with the same operating
+system permissions as the application. It can read environment variables, which include the database
+URL and password, open files and network connections, and write to the database if it finds a way to.
+Java 21 has no way to stop that. Install only plugins you trust and have reviewed.
+
+What the application does:
+
+- A plugin only gets an input stream and options, and returns records. It receives no database
+  access, no Spring context and no approval access.
+- A plugin cannot see the application's classes. Its class loader shows only the Java platform
+  (`java.*`, `javax.*`, `jdk.*`), `com.openreconcile.plugin.api.*` and `org.slf4j.*`. Everything else,
+  including Spring, POI and Jackson, is not visible, so a plugin must bundle every library it needs
+  inside its jar. This avoids version clashes. It is not a security boundary.
+- What a plugin returns goes through the normal import pipeline: duplicate detection, return entry
+  handling and human review. That protection holds for plugins that behave. A plugin that actively
+  misbehaves is not stopped by it.
+- Ordinary failures are contained. An exception or error from `parse` becomes an import error that
+  names the plugin. A `supports` that throws, recurses forever or takes more than a few seconds counts
+  as "no". A result with invalid payments (missing amount, currency or date, or a negative amount with
+  a direction) or more than 200,000 records is refused.
 
 ## Steps
 
-1. Add the `open-reconcile-plugin-api` dependency with `provided` scope.
+1. Install the API into your local Maven repository, from a checkout of this repository:
+   `mvn -pl plugin-api -am install`. Then add the `open-reconcile-plugin-api` dependency with
+   `provided` scope.
 2. Implement `com.openreconcile.plugin.api.FileTypePlugin`.
 3. List your class in `META-INF/services/com.openreconcile.plugin.api.FileTypePlugin`.
 4. Build the jar and copy it into the `plugins` folder (`/data/plugins` in the container, or whatever
    the `PLUGIN_PATH` setting says).
-5. Restart the application, or trigger a plugin reload.
-6. Check the admin plugin list. A jar that failed to load is listed with its error. Plugins are
-   enabled by default and an admin can disable each one.
+5. Restart the application. Plugins are read at startup.
+6. Check the log. Each jar is reported as loaded or failed, with the reason for a failure. A plugin
+   that fails to load never stops the application.
+
+An admin plugin list (name, version, supported file types, enabled switch, load errors) and a reload
+button are planned for a later release. The registry in the backend already supports them, but there
+is no screen or endpoint for them yet. Until then plugins are always enabled.
 
 ## pom.xml
 
@@ -46,8 +68,10 @@ cannot skip duplicate detection or human review.
 </project>
 ```
 
-Put any other library your plugin needs inside the jar (for example with the Maven Shade plugin).
-The plugin-api classes must not be bundled, the application supplies them.
+Put every other library your plugin needs inside the jar, for example with the Maven Shade plugin.
+The application does not share its own libraries with plugins, so a plugin that uses a CSV or Excel
+library must ship that library. Do not bundle the plugin-api classes, the application supplies them
+(a bundled copy is ignored).
 
 ## Example plugin
 
@@ -67,6 +91,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class ExampleBankPlugin implements FileTypePlugin {
     public String id() { return "example-bank"; }
@@ -74,14 +99,18 @@ public class ExampleBankPlugin implements FileTypePlugin {
     public String version() { return "1.0.0"; }
 
     public boolean supports(FileSample sample) {
-        return sample.filename().toLowerCase().endsWith(".exb");
+        return sample.filename().toLowerCase(Locale.ROOT).endsWith(".exb");
     }
+
+    public List<String> fileTypes() { return List.of(".exb"); }
 
     public ParseResult parse(InputStream in, ParseContext ctx) throws ParseException {
         String currency = ctx.options().getOrDefault("currency", "USD");
         List<PaymentRecord> payments = new ArrayList<>();
         int line = 0;
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+        // The caller owns and closes the stream. Do not close it here.
+        BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        try {
             String text;
             while ((text = r.readLine()) != null) {
                 line++;
@@ -112,9 +141,13 @@ Build with `mvn package` and copy `target/example-bank-plugin-1.0.0.jar` into th
 ## Rules the loader follows
 
 - Every jar gets its own class loader. The plugin-api classes are shared with the application.
-- `id()` must be unique across all plugins, built-in ones included. A second plugin with the same
-  id is listed with an error and not used.
-- `supports` should look only at the file name and the first bytes. If it throws, the plugin is
-  skipped for that file. When several plugins support a file, the one with the lowest id wins.
+- `id()` must be unique across all plugins, built-in ones (`nacha`, `tabular`) included, and must not
+  start with `jar:`. A second plugin with the same id is reported as failed and not used.
+- `supports` should look only at the file name and the first bytes. If it throws or takes more than a
+  few seconds, the plugin is skipped for that file. Several plugins can support the same file. Jar
+  plugins are asked first, in id order, then the built-in plugins, so a bank specific CSV plugin
+  runs before the generic tabular importer.
+- `fileTypes()` is optional. It lists the file name endings the plugin reads, for the future admin list.
+- The caller owns and closes the `InputStream` given to `parse`. Do not close it.
 - Fill `returnEntry` for returned or reversed items so the import pipeline can handle them.
 - A bad jar, a missing service file or a constructor that throws never stops the application.
