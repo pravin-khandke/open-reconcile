@@ -85,6 +85,11 @@ class PluginLoaderTest extends AbstractPostgresTest {
                         try { Thread.sleep(60000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
                         return false;
                     }
+                    if (MODE.equals("supports-spin")) {
+                        Path flag = Path.of("@FLAG@");
+                        long end = System.nanoTime() + 20_000_000_000L;
+                        while (!Files.exists(flag) && System.nanoTime() < end) { }
+                    }
                     return s.filename().endsWith("@EXT@");
                 }
                 public ParseResult parse(InputStream in, ParseContext ctx) throws ParseException {
@@ -108,15 +113,47 @@ class PluginLoaderTest extends AbstractPostgresTest {
                     }
                     if (MODE.equals("lib")) warnings.add(testlib.Greeter.greet("x"));
                     BigDecimal amount = new BigDecimal("10.00");
+                    if (MODE.equals("evil-amount")) amount = new Evil();
+                    List<InvoiceRecord> invoices = new ArrayList<>();
+                    if (MODE.equals("invoice-no-amount")) {
+                        invoices.add(new InvoiceRecord("I1", "C1", null, "USD", LocalDate.of(2025, 1, 2), null));
+                    }
+                    if (MODE.equals("invoice-no-currency")) {
+                        invoices.add(new InvoiceRecord("I1", "C1", new BigDecimal("5"), " ", LocalDate.of(2025, 1, 2), null));
+                    }
                     if (MODE.equals("invalid-record")) amount = null;
                     if (MODE.equals("negative-credit")) amount = new BigDecimal("-5.00");
                     PaymentRecord p = new PaymentRecord(amount, "USD", LocalDate.of(2025, 1, 2), "REF1", null, null,
                             "test", "payer", Direction.CREDIT, MODE.equals("return-entry"), null, "STATEMENT");
-                    return new ParseResult(List.of(p), null, null, warnings);
+                    return new ParseResult(List.of(p), invoices, null, warnings);
                 }
                 static class Helper { static String hello() { return "helper-loaded"; } }
+                static class Evil extends BigDecimal {
+                    Evil() { super("1"); }
+                    @Override public int signum() { throw new IllegalStateException("evil signum"); }
+                }
             }
             """;
+
+    private Path releaseFlag(String id) {
+        return work.resolve("release-" + id);
+    }
+
+    private static long threadsNamed(String name) {
+        return Thread.getAllStackTraces().keySet().stream().filter(t -> t.isAlive() && t.getName().equals(name))
+                .count();
+    }
+
+    /** Lets the spinning plugins finish and waits (bounded) for their threads, so tests leave no CPU burners. */
+    private void releaseAll(String... ids) throws Exception {
+        for (String id : ids) Files.writeString(releaseFlag(id), "go");
+        for (int i = 0; i < 200; i++) {
+            boolean any = Thread.getAllStackTraces().keySet().stream()
+                    .anyMatch(t -> t.isAlive() && t.getName().startsWith("plugin-supports-"));
+            if (!any) return;
+            Thread.sleep(50);
+        }
+    }
 
     private Path buildJar(String jarName, String id, String ext, String mode) throws Exception {
         return buildJar(jarName, id, ext, mode, false);
@@ -126,7 +163,7 @@ class PluginLoaderTest extends AbstractPostgresTest {
     private Path buildJar(String jarName, String id, String ext, String mode, boolean bundleApi) throws Exception {
         String cls = "Plugin" + Math.abs(jarName.hashCode());
         String src = PLUGIN_SOURCE.replace("@CLS@", cls).replace("@ID@", id).replace("@EXT@", ext)
-                .replace("@MODE@", mode);
+                .replace("@MODE@", mode).replace("@FLAG@", releaseFlag(id).toString());
         Path srcDir = Files.createDirectories(work.resolve(jarName + "-src"));
         Path java = Files.createDirectories(srcDir.resolve("testplugin")).resolve(cls + ".java");
         Files.writeString(java, src);
@@ -519,10 +556,8 @@ class PluginLoaderTest extends AbstractPostgresTest {
         long start = System.nanoTime();
         assertThat(r.pick(sample("f.x")).orElseThrow().id()).isEqualTo("bbb");
         assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(5_000);
-        // the hung plugin is not asked again until the next reload
-        start = System.nanoTime();
+        // a plugin that honours interruption is simply asked again, and times out again
         assertThat(r.pick(sample("g.x")).orElseThrow().id()).isEqualTo("bbb");
-        assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(150);
     }
 
     @Test
@@ -641,5 +676,141 @@ class PluginLoaderTest extends AbstractPostgresTest {
         assertThat(blk.isClosed()).isTrue();
         assertThatThrownBy(() -> plugin.parse(new ByteArrayInputStream(new byte[0]), ParseContext.empty()))
                 .isInstanceOf(ParseException.class).hasMessageContaining("blk").hasMessageContaining("unloaded");
+    }
+
+    @Test
+    void stuck_plugin_never_blocks_builtins_even_after_many_picks_and_a_reload() throws Exception {
+        buildJar("spin-one.jar", "aaa", ".x", "supports-spin");
+        ParserRegistry r = registry();
+        r.setSupportsTimeoutMillis(200);
+        r.reload();
+        try {
+            assertThat(r.pick(sample("first.x"))).isEmpty();
+            for (int i = 0; i < 20; i++) {
+                assertThat(r.pick(new FileSample("f" + i + ".ach", new byte[0])).orElseThrow().id()).isEqualTo("nacha");
+                assertThat(r.pick(sample("f" + i + ".csv")).orElseThrow().id()).isEqualTo("tabular");
+            }
+            r.reload();
+            for (int i = 0; i < 20; i++) {
+                assertThat(r.pick(new FileSample("g" + i + ".ach", new byte[0])).orElseThrow().id()).isEqualTo("nacha");
+                assertThat(r.pick(sample("g" + i + ".csv")).orElseThrow().id()).isEqualTo("tabular");
+            }
+            assertThat(threadsNamed("plugin-supports-spin-one.jar")).isEqualTo(1);
+        } finally {
+            releaseAll("aaa");
+        }
+    }
+
+    @Test
+    void concurrent_picks_create_at_most_one_stuck_thread_per_plugin() throws Exception {
+        buildJar("spin-conc.jar", "aaa", ".x", "supports-spin");
+        ParserRegistry r = registry();
+        r.setSupportsTimeoutMillis(200);
+        r.reload();
+        java.util.concurrent.ExecutorService callers = java.util.concurrent.Executors.newFixedThreadPool(16);
+        try {
+            List<java.util.concurrent.Future<Optional<FileTypePlugin>>> results = new java.util.ArrayList<>();
+            java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+            for (int i = 0; i < 16; i++) {
+                results.add(callers.submit(() -> {
+                    go.await();
+                    return r.pick(new FileSample("f.ach", new byte[0]));
+                }));
+            }
+            go.countDown();
+            for (var f : results) {
+                assertThat(f.get(20, java.util.concurrent.TimeUnit.SECONDS).orElseThrow().id()).isEqualTo("nacha");
+            }
+            assertThat(threadsNamed("plugin-supports-spin-conc.jar")).isEqualTo(1);
+        } finally {
+            callers.shutdownNow();
+            releaseAll("aaa");
+        }
+    }
+
+    @Test
+    void two_stuck_plugins_do_not_affect_a_good_plugin_or_the_builtins() throws Exception {
+        buildJar("spin-a.jar", "aaa", ".x", "supports-spin");
+        buildJar("spin-b.jar", "bbb", ".x", "supports-spin");
+        buildJar("good.jar", "ccc", ".x", "normal");
+        ParserRegistry r = registry();
+        r.setSupportsTimeoutMillis(200);
+        r.reload();
+        try {
+            assertThat(r.pick(sample("f.x")).orElseThrow().id()).isEqualTo("ccc");
+            for (int i = 0; i < 10; i++) {
+                assertThat(r.pick(sample("g.x")).orElseThrow().id()).isEqualTo("ccc");
+                assertThat(r.pick(sample("g.csv")).orElseThrow().id()).isEqualTo("tabular");
+            }
+            assertThat(threadsNamed("plugin-supports-spin-a.jar")).isEqualTo(1);
+            assertThat(threadsNamed("plugin-supports-spin-b.jar")).isEqualTo(1);
+        } finally {
+            releaseAll("aaa", "bbb");
+        }
+    }
+
+    @Test
+    void plugin_is_asked_again_once_its_stuck_call_finishes() throws Exception {
+        buildJar("spin.jar", "aaa", ".x", "supports-spin");
+        ParserRegistry r = registry();
+        r.setSupportsTimeoutMillis(200);
+        r.reload();
+        try {
+            assertThat(r.pick(sample("f.x"))).isEmpty();
+            Files.writeString(releaseFlag("aaa"), "go");
+            Optional<FileTypePlugin> picked = Optional.empty();
+            for (int i = 0; i < 100 && picked.isEmpty(); i++) {
+                picked = r.pick(sample("f.x"));
+                if (picked.isEmpty()) Thread.sleep(50);
+            }
+            assertThat(picked.orElseThrow().id()).isEqualTo("aaa");
+        } finally {
+            releaseAll("aaa");
+        }
+    }
+
+    @Test
+    void removing_a_jar_with_a_stuck_call_closes_its_loader_when_the_call_finishes() throws Exception {
+        buildJar("spin.jar", "aaa", ".x", "supports-spin");
+        PluginLoader loader = new PluginLoader(() -> pluginDir.toString());
+        ParserRegistry r = new ParserRegistry(loader, List.of(nacha, tabular), stateRepo);
+        r.setSupportsTimeoutMillis(200);
+        r.reload();
+        PluginLoader.LoadedJar spin = loader.snapshot().get(0);
+        try {
+            assertThat(r.pick(sample("f.x"))).isEmpty();
+            Files.delete(pluginDir.resolve("spin.jar"));
+            r.reload();
+            assertThat(spin.isClosed()).isFalse();
+            Files.writeString(releaseFlag("aaa"), "go");
+            for (int i = 0; i < 100 && !spin.isClosed(); i++) Thread.sleep(50);
+            assertThat(spin.isClosed()).isTrue();
+        } finally {
+            releaseAll("aaa");
+        }
+    }
+
+    @Test
+    void misbehaving_record_becomes_a_parse_exception_naming_the_plugin() throws Exception {
+        buildJar("evil.jar", "evil-plugin", ".evl", "evil-amount");
+        ParserRegistry r = registry();
+        r.reload();
+
+        assertThatThrownBy(() -> parseWith(r, "f.evl")).isInstanceOf(ParseException.class)
+                .hasMessageContaining("evil-plugin").hasMessageContaining("evil signum");
+    }
+
+    @Test
+    void invalid_invoice_records_are_rejected() throws Exception {
+        buildJar("ia.jar", "ia-plugin", ".ia", "invoice-no-amount");
+        buildJar("ic.jar", "ic-plugin", ".ic", "invoice-no-currency");
+        ParserRegistry r = registry();
+        r.reload();
+
+        assertThatThrownBy(() -> parseWith(r, "f.ia")).isInstanceOf(ParseException.class)
+                .hasMessageContaining("ia-plugin").hasMessageContaining("invoice").hasMessageContaining("index 0")
+                .hasMessageContaining("amount");
+        assertThatThrownBy(() -> parseWith(r, "f.ic")).isInstanceOf(ParseException.class)
+                .hasMessageContaining("ic-plugin").hasMessageContaining("invoice").hasMessageContaining("currency");
     }
 }

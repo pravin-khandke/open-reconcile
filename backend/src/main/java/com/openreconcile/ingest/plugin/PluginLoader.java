@@ -18,6 +18,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.ServiceLoader;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.jar.JarFile;
@@ -56,6 +61,9 @@ public class PluginLoader {
         private volatile boolean closed;
         private int inFlight;
         private boolean closeRequested;
+        private ExecutorService supportsExecutor;
+        /** System.nanoTime() when the running supports() call started, 0 when none is running. */
+        private volatile long supportsRunningSince;
 
         private LoadedJar(Path path, long lastModified, long size, URLClassLoader loader,
                           List<LoadedPlugin> plugins, String error) {
@@ -83,6 +91,36 @@ public class PluginLoader {
             return this.lastModified == lastModified && this.size == size;
         }
 
+        /**
+         * The one thread that runs supports() calls of this jar, created on first use. One thread per jar
+         * means a stuck plugin can occupy at most one thread and never takes capacity from other plugins.
+         * It is a daemon thread, so it cannot keep the JVM alive.
+         */
+        synchronized ExecutorService supportsExecutor() {
+            if (closeRequested) throw new RejectedExecutionException("plugin jar " + fileName() + " is unloading");
+            if (supportsExecutor == null) {
+                ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS,
+                        new LinkedBlockingQueue<>(), r -> {
+                            Thread t = new Thread(r, "plugin-supports-" + fileName());
+                            t.setDaemon(true);
+                            return t;
+                        });
+                pool.allowCoreThreadTimeOut(true); // an idle jar holds no thread
+                supportsExecutor = pool;
+            }
+            return supportsExecutor;
+        }
+
+        void supportsStarted() { supportsRunningSince = System.nanoTime(); }
+
+        void supportsFinished() { supportsRunningSince = 0; }
+
+        /** True when a supports() call of this jar has been running longer than the limit. */
+        boolean supportsStuck(long timeoutMillis) {
+            long since = supportsRunningSince;
+            return since != 0 && System.nanoTime() - since > timeoutMillis * 1_000_000L;
+        }
+
         /** Marks a call into the plugin as started. False when the jar was already unloaded. */
         synchronized boolean acquire() {
             if (closed || closeRequested) return false;
@@ -103,11 +141,16 @@ public class PluginLoader {
         void close() {
             synchronized (this) {
                 closeRequested = true;
+                if (supportsExecutor != null) supportsExecutor.shutdownNow();
                 if (inFlight > 0) return;
             }
             doClose();
         }
 
+        /**
+         * A call that ignores interruption keeps its daemon thread running until it returns on its own.
+         * The loader then closes as soon as that call finishes (see release()).
+         */
         private void doClose() {
             closed = true;
             if (loader != null) {

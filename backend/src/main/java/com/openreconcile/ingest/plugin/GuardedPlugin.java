@@ -2,6 +2,7 @@ package com.openreconcile.ingest.plugin;
 
 import com.openreconcile.plugin.api.FileSample;
 import com.openreconcile.plugin.api.FileTypePlugin;
+import com.openreconcile.plugin.api.InvoiceRecord;
 import com.openreconcile.plugin.api.ParseContext;
 import com.openreconcile.plugin.api.ParseException;
 import com.openreconcile.plugin.api.ParseResult;
@@ -10,11 +11,8 @@ import com.openreconcile.plugin.api.Direction;
 import java.io.InputStream;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.SynchronousQueue;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
@@ -27,8 +25,10 @@ import org.slf4j.LoggerFactory;
  * <ul>
  *   <li>The thread context class loader is the plugin's own loader during {@code supports} and
  *       {@code parse}, and is restored afterwards.
- *   <li>{@code supports} runs on a small daemon pool with a time limit. A throw (including
- *       StackOverflowError) or a timeout counts as "no".
+ *   <li>{@code supports} of a jar plugin runs on that jar's own single daemon thread with a time limit. A
+ *       throw (including StackOverflowError) or a timeout counts as "no". While a call is stuck the plugin
+ *       is answered "no" at once, so a stuck plugin holds at most one thread and never affects another
+ *       plugin. Built-in plugins are trusted and run on the calling thread.
  *   <li>Anything thrown from {@code parse} becomes a ParseException that names the plugin. Only
  *       OutOfMemoryError and InternalError pass through.
  *   <li>The returned records are checked, and a result with more than {@link #MAX_RECORDS} records is refused.
@@ -42,13 +42,6 @@ final class GuardedPlugin implements FileTypePlugin {
     /** Largest number of records (payments, invoices and customers together) one file may produce. */
     static final int MAX_RECORDS = 200_000;
 
-    private static final ExecutorService SUPPORTS_POOL = new ThreadPoolExecutor(0, 8, 30, TimeUnit.SECONDS,
-            new SynchronousQueue<>(), r -> {
-                Thread t = new Thread(r, "plugin-supports");
-                t.setDaemon(true);
-                return t;
-            });
-
     private final FileTypePlugin delegate;
     private final String id;
     private final String name;
@@ -56,7 +49,6 @@ final class GuardedPlugin implements FileTypePlugin {
     private final List<String> fileTypes;
     private final PluginLoader.LoadedJar jar;
     private final LongSupplier supportsTimeoutMillis;
-    private volatile boolean supportsTimedOut;
 
     /** @param jar the jar the plugin came from, or null for a built-in plugin */
     GuardedPlugin(FileTypePlugin delegate, String id, String name, String version, List<String> fileTypes,
@@ -81,20 +73,20 @@ final class GuardedPlugin implements FileTypePlugin {
 
     @Override
     public boolean supports(FileSample sample) {
-        if (supportsTimedOut) return false;
+        if (jar == null) return supportsInline(sample);
+        long timeout = supportsTimeoutMillis.getAsLong();
+        if (jar.supportsStuck(timeout)) return false;
         Future<Boolean> f;
         try {
-            f = SUPPORTS_POOL.submit(() -> callSupports(sample));
+            f = jar.supportsExecutor().submit(() -> callSupports(sample));
         } catch (RejectedExecutionException e) {
-            log.warn("Plugin {} was not asked about a file because too many plugin checks are stuck", id);
             return false;
         }
         try {
-            return f.get(supportsTimeoutMillis.getAsLong(), TimeUnit.MILLISECONDS);
+            return f.get(timeout, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             f.cancel(true);
-            supportsTimedOut = true;
-            log.warn("Plugin {} did not answer supports() in time and is skipped until the next reload", id);
+            log.warn("Plugin {} did not answer supports() in time. It is skipped until that call ends", id);
             return false;
         } catch (InterruptedException e) {
             f.cancel(true);
@@ -108,16 +100,33 @@ final class GuardedPlugin implements FileTypePlugin {
         }
     }
 
-    private boolean callSupports(FileSample sample) {
-        if (jar != null && !jar.acquire()) return false;
+    /** Built-in plugins are trusted code. They run on the calling thread with no time limit. */
+    private boolean supportsInline(FileSample sample) {
         Thread t = Thread.currentThread();
         ClassLoader previous = t.getContextClassLoader();
         try {
-            if (jar != null) t.setContextClassLoader(jar.classLoader());
             return delegate.supports(sample);
+        } catch (Throwable th) {
+            if (isFatal(th)) throw (Error) th;
+            log.warn("Built-in plugin {} threw in supports() and is skipped for this file: {}", id, th.toString());
+            return false;
         } finally {
             t.setContextClassLoader(previous);
-            if (jar != null) jar.release();
+        }
+    }
+
+    private boolean callSupports(FileSample sample) {
+        if (!jar.acquire()) return false;
+        Thread t = Thread.currentThread();
+        ClassLoader previous = t.getContextClassLoader();
+        jar.supportsStarted();
+        try {
+            t.setContextClassLoader(jar.classLoader());
+            return delegate.supports(sample);
+        } finally {
+            jar.supportsFinished();
+            t.setContextClassLoader(previous);
+            jar.release();
         }
     }
 
@@ -131,7 +140,7 @@ final class GuardedPlugin implements FileTypePlugin {
         ParseResult result;
         try {
             if (jar != null) t.setContextClassLoader(jar.classLoader());
-            result = delegate.parse(in, ctx);
+            result = validate(delegate.parse(in, ctx));
         } catch (ParseException e) {
             throw e;
         } catch (Throwable th) {
@@ -141,7 +150,7 @@ final class GuardedPlugin implements FileTypePlugin {
             t.setContextClassLoader(previous);
             if (jar != null) jar.release();
         }
-        return validate(result);
+        return result;
     }
 
     private ParseResult validate(ParseResult r) throws ParseException {
@@ -163,6 +172,17 @@ final class GuardedPlugin implements FileTypePlugin {
             }
             if (problem != null) {
                 throw new ParseException("Plugin '" + id + "' returned an invalid payment record at index " + i
+                        + ": " + problem);
+            }
+        }
+        List<InvoiceRecord> invoices = r.invoices();
+        for (int i = 0; i < invoices.size(); i++) {
+            InvoiceRecord inv = invoices.get(i);
+            String problem = null;
+            if (inv.amount() == null) problem = "amount is missing";
+            else if (inv.currency() == null || inv.currency().isBlank()) problem = "currency is missing";
+            if (problem != null) {
+                throw new ParseException("Plugin '" + id + "' returned an invalid invoice record at index " + i
                         + ": " + problem);
             }
         }
