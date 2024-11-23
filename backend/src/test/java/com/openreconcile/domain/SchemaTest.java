@@ -51,10 +51,21 @@ class SchemaTest extends AbstractPostgresTest {
 
     @Test
     void duplicate_file_hash_rejected() {
-        String sql = "INSERT INTO import_file(name, sha256, kind, status) VALUES (?, 'abc123', 'ACH', 'DONE')";
-        jdbc.update(sql, "a.ach");
-        assertThatThrownBy(() -> jdbc.update(sql, "b.ach"))
-                .isInstanceOf(DataIntegrityViolationException.class);
+        String live = "INSERT INTO import_file(name, original_name, sha256, kind, status) VALUES (?, ?, 'hash-live', 'ACH', ?)";
+        try {
+            jdbc.update(live, "a.ach", "a.ach", "DONE");
+            // Two rows that hold the hash (QUEUED, RUNNING or DONE) are rejected.
+            assertThatThrownBy(() -> jdbc.update(live, "b.ach", "b.ach", "QUEUED"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertThatThrownBy(() -> jdbc.update(live, "b.ach", "b.ach", "DONE"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            // A DUPLICATE attempt and a FAILED import may share the hash.
+            jdbc.update(live, "c.ach", "c.ach", "DUPLICATE");
+            jdbc.update(live, "d.ach", "d.ach", "FAILED");
+            jdbc.update(live, "e.ach", "e.ach", "FAILED");
+        } finally {
+            jdbc.update("DELETE FROM import_file WHERE sha256 = 'hash-live'");
+        }
     }
 
     @Test
