@@ -9,6 +9,10 @@ spring:
     open-in-view: false
   flyway:
     enabled: true
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 50MB
 
 server:
   forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:native}
@@ -26,3 +30,13 @@ openreconcile:
   inbound-dir: ${INBOUND_DIR:/data/inbound}
   outbound-dir: ${OUTBOUND_DIR:/data/outbound}
   plugins-dir: ${PLUGINS_DIR:/data/plugins}
+
+app:
+  storage:
+    # Received uploads are kept here until RETENTION_DAYS has passed.
+    dir: ${APP_STORAGE_DIR:/data/uploads}
+  retention:
+    # Spring cron (seconds first). The default is every day at 03:15.
+    cron: ${APP_RETENTION_CRON:0 15 3 * * *}
+  inbound:
+    watcher-enabled: ${APP_INBOUND_WATCHER_ENABLED:true}

@@ -32,6 +32,7 @@ services:
       - ./inbound:/data/inbound
       - ./outbound:/data/outbound
       - ./plugins:/data/plugins
+      - ./uploads:/data/uploads
 
 volumes:
   db-data:
