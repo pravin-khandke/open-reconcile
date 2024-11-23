@@ -3,4 +3,6 @@
   <include resource="org/springframework/boot/logging/logback/base.xml"/>
   <!-- Generated XLS fixtures have no document properties, which POI reports as warnings. -->
   <logger name="org.apache.poi" level="ERROR"/>
+  <!-- The restart recovery test provokes the expected "marked FAILED" warning. -->
+  <logger name="com.openreconcile.ingest.JobRunner" level="ERROR"/>
 </configuration>
