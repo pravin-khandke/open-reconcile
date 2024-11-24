@@ -5,4 +5,6 @@
   <logger name="org.apache.poi" level="ERROR"/>
   <!-- The restart recovery test provokes the expected "marked FAILED" warning. -->
   <logger name="com.openreconcile.ingest.JobRunner" level="ERROR"/>
+  <!-- The watcher tests provoke rejected files and a broken folder on purpose. -->
+  <logger name="com.openreconcile.ingest.InboundFolderWatcher" level="OFF"/>
 </configuration>
