@@ -14,9 +14,26 @@ The API listens on http://localhost:8080. Check it with:
 curl http://localhost:8080/api/health
 ```
 
-Files are exchanged through three folders mounted into the backend container: `inbound/` (statements and ledger exports), `outbound/` (generated output) and `plugins/` (parser plugins).
+Files are exchanged through four folders mounted into the backend container: `inbound/` (statements and ledger exports), `outbound/` (generated output), `plugins/` (parser plugins) and `uploads/` (a copy of every received file, see retention below).
 
 Session cookie settings: set `SESSION_COOKIE_SECURE=true` when serving over HTTPS (default `false` for local use), and `FORWARD_HEADERS_STRATEGY` (default `native`) so the app honours `X-Forwarded-*` headers from a TLS-terminating proxy.
+
+## Importing files
+
+Upload with `POST /api/imports` (multipart, part `file`, optional `inputProfileId` and `currency`). The request must carry the header `X-Requested-With: XMLHttpRequest` and a multipart content type. The answer is HTTP 202 with the import row, and the file is parsed in the background (one import at a time). Follow it with `GET /api/imports` and `GET /api/imports/{id}`. Statuses are QUEUED, RUNNING, DONE, FAILED and DUPLICATE. The limit is 50 MB per file.
+
+You can also drop files into the inbound folder (setting `INBOUND_PATH`, polled every `INBOUND_POLL_SECONDS`). A file placed directly in the folder uses no input profile. A CSV or Excel file placed in a subfolder named like an input profile (`inbound/<profile name>/statement.csv`) uses that profile. Finished files move to `processed/`, failed ones to `failed/` with a `.error.txt` beside them. Hidden files, temporary files (`~`, `.part`, `.tmp`, `.crdownload`) and symlinks are ignored, and a file is read only after its size and modification time stop changing.
+
+Import rules:
+
+- A file with the same SHA-256 as a queued, running or finished import is recorded as DUPLICATE and not parsed again. A failed import can be sent again.
+- An import is all or nothing. One bad row fails the whole file and nothing is saved.
+- A payment is skipped when its UTR already exists, or its cheque number with the same amount and date, or (ACH only) its trace number with the same amount and date.
+- Returns, reversals and debits are saved as UNMATCHED and are never proposed for matching.
+- Amounts may have at most 4 decimal places and the currency must be enabled in the settings.
+- Known limitation: a statement row with no UTR, cheque number or reference has no row level key, so it is always imported. Two overlapping exports of the same statement can therefore double count such rows (for example two bank fees of the same amount on one day). Import each period once, or give the bank file a reference column.
+
+Retention: the original uploads are kept under `APP_STORAGE_DIR` (default `/data/uploads`) and deleted by a daily job (03:15, change with `APP_RETENTION_CRON`) once they are older than `RETENTION_DAYS`. Payments, invoices, import rows and the audit log are kept.
 
 ## Development
 
