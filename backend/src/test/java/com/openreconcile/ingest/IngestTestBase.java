@@ -21,6 +21,7 @@ abstract class IngestTestBase extends AbstractPostgresTest {
         jdbc.update("DELETE FROM invoice");
         jdbc.update("DELETE FROM customer");
         jdbc.update("DELETE FROM import_file");
+        jdbc.update("DELETE FROM audit_log WHERE action = 'IMPORT_SUBMITTED'");
         jdbc.update("DELETE FROM input_profile");
     }
 
