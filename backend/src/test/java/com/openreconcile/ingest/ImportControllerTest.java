@@ -109,6 +109,36 @@ class ImportControllerTest extends IngestTestBase {
     }
 
     @Test
+    void encoded_and_odd_paths_never_skip_the_header_check() throws Exception {
+        byte[] ach = ImportServiceTest.sample("sample.ach");
+        for (String path : new String[] {"/api/%69mports", "/api/%49mports", "/api/imports/", "/api//imports",
+                "/api/imports;x=1", "/API/imports", "/api/./imports", "/api/%2e/imports"}) {
+            var b = multipart(java.net.URI.create(path)).file(new MockMultipartFile("file", "s.ach", "application/octet-stream", ach))
+                    .session(admin);
+            int st = mvc.perform(b).andReturn().getResponse().getStatus();
+            assertThat(st).as(path).isNotEqualTo(202);
+            assertThat(st).as(path).isLessThan(500);
+        }
+        assertThat(files.count()).isZero();
+        // With the header the encoded form behaves like the plain path.
+        mvc.perform(multipart(java.net.URI.create("/api/%69mports"))
+                        .file(new MockMultipartFile("file", "s.ach", "application/octet-stream", ach)).session(admin)
+                        .header("X-Requested-With", "XMLHttpRequest").param("currency", "USD"))
+                .andExpect(status().isAccepted());
+    }
+
+    @Test
+    void header_value_must_be_xmlhttprequest() throws Exception {
+        byte[] ach = ImportServiceTest.sample("sample.ach");
+        for (String v : new String[] {"fetch", "", "XMLHttpRequest2", "true"}) {
+            mvc.perform(upload("s.ach", ach, admin, false).header("X-Requested-With", v))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(upload("s.ach", ach, admin, false).header("X-Requested-With", "xmlhttprequest").param("currency", "USD"))
+                .andExpect(status().isAccepted());
+    }
+
+    @Test
     void non_multipart_content_type_is_415_even_with_the_header() throws Exception {
         mvc.perform(post("/api/imports").session(admin).header("X-Requested-With", "XMLHttpRequest")
                         .contentType(MediaType.TEXT_PLAIN).content("hello"))

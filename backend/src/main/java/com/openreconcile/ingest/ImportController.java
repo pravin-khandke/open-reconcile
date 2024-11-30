@@ -38,10 +38,11 @@ public class ImportController {
 
     /**
      * Answers 202 at once with the QUEUED (or DUPLICATE) row. CSRF protection is off in this application, so
-     * {@link ImportRequestGuardFilter} requires the X-Requested-With header and a multipart content type before
+     * {@link AjaxHeaderInterceptor} requires the X-Requested-With header and a multipart content type before
      * this method runs.
      */
-    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping
+    @RequireAjaxHeader
     public ResponseEntity<?> upload(@RequestPart("file") MultipartFile file,
                                     @RequestParam(name = "inputProfileId", required = false) Long inputProfileId,
                                     @RequestParam(name = "currency", required = false) String currency,
