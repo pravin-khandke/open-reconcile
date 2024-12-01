@@ -71,6 +71,8 @@ public class InboundFolderWatcher {
 
     private final Map<Path, Snapshot> seen = new HashMap<>();
     private final Map<Path, ImportService.Submission> pending = new LinkedHashMap<>();
+    /** Files whose handling failed (usually the move) and the state they were in. Skipped until they change. */
+    private final Map<Path, Snapshot> failedMoves = new HashMap<>();
     private final Set<String> loggedUnknownFolders = new HashSet<>();
     private volatile ScheduledExecutorService scheduler;
     private volatile long minAgeMillis = 2000;
@@ -173,10 +175,13 @@ public class InboundFolderWatcher {
             try {
                 handle(realRoot, c);
             } catch (Exception e) {
-                log.error("Inbound file {} could not be handled: {}", c.path().getFileName(), e.toString());
+                log.error("Inbound file {} could not be handled, it is skipped until it changes: {}",
+                        c.path().getFileName(), e.toString());
+                rememberFailure(c.path());
             }
         }
         seen.keySet().retainAll(present);
+        failedMoves.keySet().retainAll(present);
     }
 
     private List<Candidate> candidates(Path realRoot) {
@@ -240,6 +245,11 @@ public class InboundFolderWatcher {
         BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         Snapshot now = new Snapshot(attrs.size(), attrs.lastModifiedTime().toMillis());
         Snapshot before = seen.put(file, now);
+        Snapshot failed = failedMoves.get(file);
+        if (failed != null) {
+            if (failed.equals(now)) return;   // handling failed before and nothing changed since
+            failedMoves.remove(file);
+        }
         boolean oldEnough = System.currentTimeMillis() - now.modified() >= minAgeMillis;
         if (!now.equals(before) || !oldEnough) return;
 
@@ -288,6 +298,11 @@ public class InboundFolderWatcher {
         }
     }
 
+    private void rememberFailure(Path file) {
+        Snapshot s = seen.get(file);
+        if (s != null) failedMoves.put(file, s);
+    }
+
     private void finishPending(Path realRoot) {
         for (var it = pending.entrySet().iterator(); it.hasNext(); ) {
             var e = it.next();
@@ -296,7 +311,9 @@ public class InboundFolderWatcher {
             try {
                 finish(realRoot, e.getKey(), e.getValue().done().get());
             } catch (Exception ex) {
-                log.error("Could not finish inbound file {}: {}", e.getKey().getFileName(), ex.toString());
+                log.error("Could not finish inbound file {}, it is skipped until it changes: {}",
+                        e.getKey().getFileName(), ex.toString());
+                rememberFailure(e.getKey());
             }
         }
     }

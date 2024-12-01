@@ -206,6 +206,32 @@ class InboundFolderWatcherTest extends IngestTestBase {
     }
 
     @Test
+    void a_file_that_cannot_be_moved_is_not_submitted_again_until_it_changes() throws Exception {
+        watcher.cycle();   // creates processed/ and failed/
+        Path processed = inbound.resolve("processed");
+        Files.setPosixFilePermissions(processed, PosixFilePermissions.fromString("r-xr-xr-x"));
+        try {
+            Path f = drop(inbound, "stuck.ach", ImportServiceTest.sample("sample.ach"));
+            for (int i = 0; i < 5; i++) watcher.cycle();
+            assertThat(f).exists();
+            assertThat(importCount()).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'IMPORT_SUBMITTED'", Integer.class))
+                    .isEqualTo(1);
+
+            Files.setPosixFilePermissions(processed, PosixFilePermissions.fromString("rwxr-xr-x"));
+            watcher.cycle();   // unchanged file is still skipped even though the move would now work
+            assertThat(importCount()).isEqualTo(1);
+            Files.setLastModifiedTime(f, FileTime.from(Instant.now().minusSeconds(60)));   // the file changed
+            twice();
+            assertThat(importCount()).isEqualTo(2);
+            assertThat(f).doesNotExist();
+            assertThat(names(processed)).hasSize(1);
+        } finally {
+            Files.setPosixFilePermissions(processed, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+    }
+
+    @Test
     void picks_up_a_changed_poll_interval_on_every_cycle() {
         settings.set(SettingKey.INBOUND_POLL_SECONDS, "7", "test");
         watcher.runAndReschedule();
