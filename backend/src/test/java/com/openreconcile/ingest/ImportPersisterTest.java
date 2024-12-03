@@ -119,6 +119,25 @@ class ImportPersisterTest extends IngestTestBase {
     }
 
     @Test
+    void negative_amount_with_unknown_direction_is_a_debit_stored_as_unmatched() {
+        PaymentRecord neg = new PaymentRecord(new BigDecimal("-25.50"), "INR", D, null, "N1", null, "fee", null,
+                Direction.UNKNOWN, false, null, "STATEMENT");
+        run(pays(neg));
+        Map<String, Object> row = jdbc.queryForMap("SELECT amount, status, return_entry FROM payment");
+        assertThat((BigDecimal) row.get("amount")).isEqualByComparingTo("25.50");
+        assertThat(row.get("status")).isEqualTo("UNMATCHED");
+        assertThat(row.get("return_entry")).isEqualTo(false);
+        // A negative amount with a known direction is still invalid, and zero is accepted as it is (proposable).
+        PaymentRecord bad = new PaymentRecord(new BigDecimal("-1"), "INR", D, null, "N2", null, null, null,
+                Direction.CREDIT, false, null, "STATEMENT");
+        assertThatThrownBy(() -> run(pays(bad))).isInstanceOf(ImportValidationException.class).hasMessageContaining("negative");
+        PaymentRecord zero = new PaymentRecord(BigDecimal.ZERO, "INR", D, null, "N3", null, null, null,
+                Direction.CREDIT, false, null, "STATEMENT");
+        run(pays(zero));
+        assertThat(jdbc.queryForObject("SELECT status FROM payment WHERE utr = 'N3'", String.class)).isEqualTo("NEW");
+    }
+
+    @Test
     void amount_with_five_decimals_fails_the_whole_file_and_names_the_record() {
         long id = newFile();
         ParseResult r = pays(credit("1.00", "OK1", null, null, null), credit("1.00001", "BAD", null, null, null));

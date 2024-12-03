@@ -220,7 +220,14 @@ public class ImportPersister {
                     run.warn(where + " is blank, skipped");
                     continue;
                 }
-                BigDecimal amount = checkAmount(r.amount(), where);
+                Direction direction = r.direction();
+                BigDecimal rawAmount = r.amount();
+                if (rawAmount != null && rawAmount.signum() < 0 && direction == Direction.UNKNOWN) {
+                    // A signed amount without a direction: a negative one is money going out.
+                    direction = Direction.DEBIT;
+                    rawAmount = rawAmount.abs();
+                }
+                BigDecimal amount = checkAmount(rawAmount, where);
                 if (r.date() == null) throw new ImportValidationException(where + ": date is missing");
                 String currency = currency(r.currency(), where, run);
                 PaymentSource source = source(r.sourceType(), where);
@@ -241,7 +248,7 @@ public class ImportPersister {
                 boolean reversal = r.entryDescription() != null
                         && r.entryDescription().trim().toUpperCase(Locale.ROOT).equals("REVERSAL");
                 boolean returnEntry = r.returnEntry() || reversal;
-                boolean proposable = !returnEntry && r.direction() != Direction.DEBIT;
+                boolean proposable = !returnEntry && direction != Direction.DEBIT;
                 batch.add(new Object[] {source.name(), amount, currency, r.date(), ref, utr, cheque, narration, payer,
                         (proposable ? PaymentStatus.NEW : PaymentStatus.UNMATCHED).name(), returnEntry,
                         run.importFileId});
