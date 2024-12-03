@@ -137,6 +137,61 @@ class ImportPersisterTest extends IngestTestBase {
         assertThat(jdbc.queryForObject("SELECT status FROM payment WHERE utr = 'N3'", String.class)).isEqualTo("NEW");
     }
 
+    private static PaymentRecord ret(String amount, String utr, String cheque, String ref) {
+        return new PaymentRecord(new BigDecimal(amount), "INR", D, ref, utr, cheque, "return", null,
+                Direction.CREDIT, true, "RETURN", "STATEMENT");
+    }
+
+    private int countWhere(String where) {
+        return jdbc.queryForObject("SELECT count(*) FROM payment WHERE " + where, Integer.class);
+    }
+
+    @Test
+    void credit_and_return_sharing_a_utr_in_one_file_are_both_stored() {
+        var out = run(pays(credit("100", "SAME", null, null, "a"), ret("100", "SAME", null, null)));
+        assertThat(out.imported()).isEqualTo(2);
+        assertThat(countWhere("status = 'NEW' AND return_entry = false AND utr = 'SAME'")).isEqualTo(1);
+        assertThat(countWhere("status = 'UNMATCHED' AND return_entry = true AND utr = 'SAME'")).isEqualTo(1);
+    }
+
+    @Test
+    void credit_file_then_return_file_and_the_reverse_order_both_store_both() {
+        run(pays(credit("100", "U-A", null, null, "a")));
+        assertThat(run(pays(ret("100", "U-A", null, null))).imported()).isEqualTo(1);
+        run(pays(ret("200", "U-B", null, null)));
+        assertThat(run(pays(credit("200", "U-B", null, null, "b"))).imported()).isEqualTo(1);
+        assertThat(countWhere("utr IN ('U-A','U-B')")).isEqualTo(4);
+        assertThat(countWhere("utr IN ('U-A','U-B') AND status = 'NEW'")).isEqualTo(2);
+    }
+
+    @Test
+    void cheque_and_ach_return_with_the_same_keys_as_the_credit_are_stored() {
+        var out = run(pays(credit("500", null, "000777", null, null), ret("500", null, "000777", null)));
+        assertThat(out.imported()).isEqualTo(2);
+        PaymentRecord ach = new PaymentRecord(new BigDecimal("9"), "USD", D, "TRACE1", null, null, null, null,
+                Direction.CREDIT, false, "PAYROLL", "ACH");
+        PaymentRecord achReturn = new PaymentRecord(new BigDecimal("9"), "USD", D, "TRACE1", null, null, null, null,
+                Direction.CREDIT, true, "RETURN", "ACH");
+        assertThat(run(pays(ach)).imported()).isEqualTo(1);
+        assertThat(run(pays(achReturn)).imported()).isEqualTo(1);
+    }
+
+    @Test
+    void the_same_return_or_the_same_credit_twice_is_still_deduped_and_debits_count_as_non_proposable() {
+        assertThat(run(pays(ret("5", "R1", null, null), ret("5", "R1", null, null))).skipped()).isEqualTo(1);
+        assertThat(run(pays(ret("5", "R1", null, null))).skipped()).isEqualTo(1);
+        run(pays(credit("7", "C1", null, null, null)));
+        assertThat(run(pays(credit("7", "C1", null, null, null))).skipped()).isEqualTo(1);
+        PaymentRecord debit = new PaymentRecord(new BigDecimal("3"), "INR", D, null, "D1", null, null, null,
+                Direction.DEBIT, false, null, "STATEMENT");
+        run(pays(debit));
+        assertThat(run(pays(debit)).skipped()).isEqualTo(1);
+        // A debit and a return are both non-proposable, so they share the same scope.
+        assertThat(run(pays(ret("3", "D1", null, null))).skipped()).isEqualTo(1);
+        assertThat(countWhere("proposable = false")).isEqualTo(2);
+        assertThat(countWhere("proposable = true")).isEqualTo(1);
+    }
+
     @Test
     void amount_with_five_decimals_fails_the_whole_file_and_names_the_record() {
         long id = newFile();

@@ -231,7 +231,11 @@ public class ImportPersister {
                 if (r.date() == null) throw new ImportValidationException(where + ": date is missing");
                 String currency = currency(r.currency(), where, run);
                 PaymentSource source = source(r.sourceType(), where);
-                List<String> keys = keys(source, amount, r.date(), utr, cheque, ref);
+                boolean reversal = r.entryDescription() != null
+                        && r.entryDescription().trim().toUpperCase(Locale.ROOT).equals("REVERSAL");
+                boolean returnEntry = r.returnEntry() || reversal;
+                boolean proposable = !returnEntry && direction != Direction.DEBIT;
+                List<String> keys = keys(proposable, source, amount, r.date(), utr, cheque, ref);
                 String dup = null;
                 for (String k : keys) {
                     if (existing.contains(k) || seen.contains(k)) {
@@ -245,22 +249,18 @@ public class ImportPersister {
                     continue;
                 }
                 seen.addAll(keys);
-                boolean reversal = r.entryDescription() != null
-                        && r.entryDescription().trim().toUpperCase(Locale.ROOT).equals("REVERSAL");
-                boolean returnEntry = r.returnEntry() || reversal;
-                boolean proposable = !returnEntry && direction != Direction.DEBIT;
                 batch.add(new Object[] {source.name(), amount, currency, r.date(), ref, utr, cheque, narration, payer,
-                        (proposable ? PaymentStatus.NEW : PaymentStatus.UNMATCHED).name(), returnEntry,
+                        (proposable ? PaymentStatus.NEW : PaymentStatus.UNMATCHED).name(), returnEntry, proposable,
                         run.importFileId});
                 run.imported++;
             }
             jdbc.batchUpdate("INSERT INTO payment(source, amount, currency, date, reference, utr, cheque_no, narration, "
-                    + "payer, status, return_entry, import_file_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", batch);
+                    + "payer, status, return_entry, proposable, import_file_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", batch);
         }
     }
 
     private static String describe(String key) {
-        String[] p = key.split("\\|", 2);
+        String[] p = key.substring(1).split("\\|", 2);
         return switch (p[0]) {
             case "U" -> "utr " + p[1];
             case "C" -> "cheque " + p[1].replace('|', ' ');
@@ -272,13 +272,19 @@ public class ImportPersister {
         return amount.signum() == 0 ? "0" : amount.stripTrailingZeros().toPlainString();
     }
 
-    private static List<String> keys(PaymentSource source, BigDecimal amount, LocalDate date, String utr,
+    /** Keys start with P or N: a payment is only compared with payments on the same proposable side. */
+    private static List<String> keys(boolean proposable, PaymentSource source, BigDecimal amount, LocalDate date, String utr,
                                      String cheque, String ref) {
+        String side = proposable ? "P" : "N";
         List<String> keys = new ArrayList<>(3);
-        if (utr != null) keys.add("U|" + utr);
-        if (cheque != null) keys.add("C|" + cheque + "|" + norm(amount) + "|" + date);
-        if (source == PaymentSource.ACH && ref != null) keys.add("A|" + ref + "|" + norm(amount) + "|" + date);
+        if (utr != null) keys.add(side + "U|" + utr);
+        if (cheque != null) keys.add(side + "C|" + cheque + "|" + norm(amount) + "|" + date);
+        if (source == PaymentSource.ACH && ref != null) keys.add(side + "A|" + ref + "|" + norm(amount) + "|" + date);
         return keys;
+    }
+
+    private static String side(boolean proposable) {
+        return proposable ? "P" : "N";
     }
 
     private Set<String> existingPaymentKeys(List<PaymentRecord> chunk) {
@@ -292,19 +298,19 @@ public class ImportPersister {
         }
         Set<String> out = new HashSet<>();
         if (!utrs.isEmpty()) {
-            named.query("SELECT utr FROM payment WHERE utr IN (:v)", new MapSqlParameterSource("v", utrs),
-                    rs -> { out.add("U|" + rs.getString(1)); });
+            named.query("SELECT utr, proposable FROM payment WHERE utr IN (:v)", new MapSqlParameterSource("v", utrs),
+                    rs -> { out.add(side(rs.getBoolean(2)) + "U|" + rs.getString(1)); });
         }
         if (!cheques.isEmpty()) {
-            named.query("SELECT cheque_no, amount, date FROM payment WHERE cheque_no IN (:v)",
+            named.query("SELECT cheque_no, amount, date, proposable FROM payment WHERE cheque_no IN (:v)",
                     new MapSqlParameterSource("v", cheques), rs -> {
-                        out.add("C|" + rs.getString(1) + "|" + norm(rs.getBigDecimal(2)) + "|" + rs.getObject(3, LocalDate.class));
+                        out.add(side(rs.getBoolean(4)) + "C|" + rs.getString(1) + "|" + norm(rs.getBigDecimal(2)) + "|" + rs.getObject(3, LocalDate.class));
                     });
         }
         if (!refs.isEmpty()) {
-            named.query("SELECT reference, amount, date FROM payment WHERE source = 'ACH' AND reference IN (:v)",
+            named.query("SELECT reference, amount, date, proposable FROM payment WHERE source = 'ACH' AND reference IN (:v)",
                     new MapSqlParameterSource("v", refs), rs -> {
-                        out.add("A|" + rs.getString(1) + "|" + norm(rs.getBigDecimal(2)) + "|" + rs.getObject(3, LocalDate.class));
+                        out.add(side(rs.getBoolean(4)) + "A|" + rs.getString(1) + "|" + norm(rs.getBigDecimal(2)) + "|" + rs.getObject(3, LocalDate.class));
                     });
         }
         return out;

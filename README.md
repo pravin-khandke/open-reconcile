@@ -29,7 +29,7 @@ Import rules:
 - A file with the same SHA-256 as a queued, running or finished import is recorded as DUPLICATE and not parsed again. A failed import can be sent again.
 - An import is all or nothing. One bad row fails the whole file and nothing is saved.
 - A payment is skipped when its UTR already exists, or its cheque number with the same amount and date, or (ACH only) its trace number with the same amount and date.
-- Returns, reversals and debits are saved as UNMATCHED and are never proposed for matching.
+- Returns, reversals and debits are saved as UNMATCHED (`proposable = false`) and are never proposed for matching. The duplicate check compares a payment only with payments on the same side, so a return that shares a UTR or cheque number with its original credit is still stored. The original credit is not linked or changed.
 - Amounts may have at most 4 decimal places and the currency must be enabled in the settings.
 - Known limitation: a statement row with no UTR, cheque number or reference has no row level key, so it is always imported. Two overlapping exports of the same statement can therefore double count such rows (for example two bank fees of the same amount on one day). Import each period once, or give the bank file a reference column.
 

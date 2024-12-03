@@ -44,6 +44,10 @@ public class Payment {
     @Column(name = "return_entry", nullable = false)
     private boolean returnEntry = false;
 
+    /** False for returns, reversals and debits: they are never proposed for matching. */
+    @Column(nullable = false)
+    private boolean proposable = true;
+
     @Column(name = "import_file_id")
     private Long importFileId;
 
@@ -75,6 +79,8 @@ public class Payment {
     public void setStatus(PaymentStatus status) { this.status = status; }
     public boolean isReturnEntry() { return returnEntry; }
     public void setReturnEntry(boolean returnEntry) { this.returnEntry = returnEntry; }
+    public boolean isProposable() { return proposable; }
+    public void setProposable(boolean proposable) { this.proposable = proposable; }
     public Long getImportFileId() { return importFileId; }
     public void setImportFileId(Long importFileId) { this.importFileId = importFileId; }
 }
