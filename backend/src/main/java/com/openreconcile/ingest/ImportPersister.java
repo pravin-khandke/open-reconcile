@@ -1,5 +1,7 @@
 package com.openreconcile.ingest;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openreconcile.admin.SettingKey;
 import com.openreconcile.admin.SettingsService;
 import com.openreconcile.domain.PaymentSource;
@@ -12,6 +14,9 @@ import com.openreconcile.plugin.api.PaymentRecord;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.TreeMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -38,7 +43,8 @@ import org.springframework.transaction.annotation.Transactional;
  * A null or blank key never matches another one. Known limitation: a statement row that has no UTR,
  * cheque number or reference has no row level key, so it is always imported. Importing two overlapping
  * statement exports can therefore double count such rows (for example two bank fees of the same amount
- * on one day). Whole file hashing only catches byte identical files.
+ * on one day). A check page whose amount OCR could not read (attribute {@code ocr.manual_entry}) is stored
+ * UNMATCHED, not proposable and flagged needs_manual_entry, and it has no key either. Whole file hashing only catches byte identical files.
  */
 @Component
 public class ImportPersister {
@@ -234,8 +240,10 @@ public class ImportPersister {
                 boolean reversal = r.entryDescription() != null
                         && r.entryDescription().trim().toUpperCase(Locale.ROOT).equals("REVERSAL");
                 boolean returnEntry = r.returnEntry() || reversal;
-                boolean proposable = !returnEntry && direction != Direction.DEBIT;
-                List<String> keys = keys(proposable, source, amount, r.date(), utr, cheque, ref);
+                boolean manualEntry = "true".equals(r.attributes().get("ocr.manual_entry"));
+                boolean proposable = !manualEntry && !returnEntry && direction != Direction.DEBIT;
+                // A page whose amount could not be read has no row level key, so it is always imported.
+                List<String> keys = manualEntry ? List.of() : keys(proposable, source, amount, r.date(), utr, cheque, ref);
                 String dup = null;
                 for (String k : keys) {
                     if (existing.contains(k) || seen.contains(k)) {
@@ -251,11 +259,55 @@ public class ImportPersister {
                 seen.addAll(keys);
                 batch.add(new Object[] {source.name(), amount, currency, r.date(), ref, utr, cheque, narration, payer,
                         (proposable ? PaymentStatus.NEW : PaymentStatus.UNMATCHED).name(), returnEntry, proposable,
-                        run.importFileId});
+                        run.importFileId, ocrJson(r.attributes()), sourcePage(r.attributes()), manualEntry});
                 run.imported++;
             }
             jdbc.batchUpdate("INSERT INTO payment(source, amount, currency, date, reference, utr, cheque_no, narration, "
-                    + "payer, status, return_entry, proposable, import_file_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", batch);
+                    + "payer, status, return_entry, proposable, import_file_id, ocr_confidence, source_page, needs_manual_entry) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)", batch);
+        }
+    }
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String CONF = "ocr.confidence.";
+    private static final String LOW = "ocr.low.";
+
+    /** Builds {"confidence": {field: 0..1}, "low": [fields]} from the OCR attributes, or null for non OCR rows. */
+    static String ocrJson(Map<String, String> attrs) {
+        Map<String, Double> confidence = new TreeMap<>();
+        List<String> low = new ArrayList<>();
+        for (Map.Entry<String, String> e : attrs.entrySet()) {
+            String k = e.getKey();
+            if (k.startsWith(CONF)) {
+                try {
+                    confidence.put(k.substring(CONF.length()), Double.valueOf(e.getValue()));
+                } catch (NumberFormatException ignored) {
+                    // an unreadable value is dropped, the other facts are kept
+                }
+            } else if (k.startsWith(LOW) && "true".equals(e.getValue())) {
+                low.add(k.substring(LOW.length()));
+            }
+        }
+        if (confidence.isEmpty() && low.isEmpty()) return null;
+        Collections.sort(low);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("confidence", confidence);
+        out.put("low", low);
+        try {
+            return JSON.writeValueAsString(out);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static Integer sourcePage(Map<String, String> attrs) {
+        String v = attrs.get("ocr.page");
+        if (v == null) return null;
+        try {
+            int p = Integer.parseInt(v.trim());
+            return p > 0 ? p : null;
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 

@@ -303,4 +303,44 @@ class ImportPersisterTest extends IngestTestBase {
         for (int i = 0; i < 5_000; i++) p.add(credit("1.00", "BULK-" + i, null, null, null));
         assertThat(run(ParseResult.ofPayments(p)).imported()).isEqualTo(5_000);
     }
+
+    private static PaymentRecord ocrCheck(String amount, Direction dir, Map<String, String> attrs) {
+        return new PaymentRecord(new BigDecimal(amount), "USD", D, null, null, "5521", "memo", "Acme", dir, false,
+                null, "CHECK", attrs);
+    }
+
+    @Test
+    void ocr_attributes_are_stored_and_a_read_check_is_new() {
+        run(pays(ocrCheck("1250.00", Direction.CREDIT, Map.of("ocr.page", "2", "ocr.confidence.amount", "0.91",
+                "ocr.confidence.payer", "0.40", "ocr.low.payer", "true", "ocr.micr", "x"))));
+        var row = jdbc.queryForMap("SELECT source, status, proposable, needs_manual_entry, source_page, "
+                + "ocr_confidence->'confidence'->>'amount' AS amt, ocr_confidence->'low'->>0 AS low FROM payment");
+        assertThat(row.get("source")).isEqualTo("CHECK_OCR");
+        assertThat(row.get("status")).isEqualTo("NEW");
+        assertThat(row.get("proposable")).isEqualTo(true);
+        assertThat(row.get("needs_manual_entry")).isEqualTo(false);
+        assertThat(row.get("source_page")).isEqualTo(2);
+        assertThat(row.get("amt")).isEqualTo("0.91");
+        assertThat(row.get("low")).isEqualTo("payer");
+    }
+
+    @Test
+    void manual_entry_record_is_unmatched_not_proposable_and_never_deduplicated() {
+        Map<String, String> a = Map.of("ocr.page", "1", "ocr.manual_entry", "true", "ocr.low.amount", "true");
+        var out = run(pays(ocrCheck("0.00", Direction.UNKNOWN, a), ocrCheck("0.00", Direction.UNKNOWN, a)));
+        assertThat(out.imported()).isEqualTo(2);
+        var row = jdbc.queryForMap("SELECT status, proposable, needs_manual_entry FROM payment LIMIT 1");
+        assertThat(row.get("status")).isEqualTo("UNMATCHED");
+        assertThat(row.get("proposable")).isEqualTo(false);
+        assertThat(row.get("needs_manual_entry")).isEqualTo(true);
+    }
+
+    @Test
+    void non_ocr_rows_have_no_ocr_fields() {
+        run(pays(credit("5", "U1", null, null, null)));
+        var row = jdbc.queryForMap("SELECT ocr_confidence, source_page, needs_manual_entry FROM payment");
+        assertThat(row.get("ocr_confidence")).isNull();
+        assertThat(row.get("source_page")).isNull();
+        assertThat(row.get("needs_manual_entry")).isEqualTo(false);
+    }
 }

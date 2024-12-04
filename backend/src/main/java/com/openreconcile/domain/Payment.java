@@ -3,6 +3,8 @@ package com.openreconcile.domain;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "payment")
@@ -48,6 +50,19 @@ public class Payment {
     @Column(nullable = false)
     private boolean proposable = true;
 
+    /** OCR only: JSON with the confidence of each field and the fields flagged as low confidence. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "ocr_confidence", columnDefinition = "jsonb")
+    private String ocrConfidence;
+
+    /** OCR only: 1-based page of the source file this payment was read from. */
+    @Column(name = "source_page")
+    private Integer sourcePage;
+
+    /** True when OCR could not read the amount and a reviewer must type it in. */
+    @Column(name = "needs_manual_entry", nullable = false)
+    private boolean needsManualEntry = false;
+
     @Column(name = "import_file_id")
     private Long importFileId;
 
@@ -81,6 +96,12 @@ public class Payment {
     public void setReturnEntry(boolean returnEntry) { this.returnEntry = returnEntry; }
     public boolean isProposable() { return proposable; }
     public void setProposable(boolean proposable) { this.proposable = proposable; }
+    public String getOcrConfidence() { return ocrConfidence; }
+    public void setOcrConfidence(String ocrConfidence) { this.ocrConfidence = ocrConfidence; }
+    public Integer getSourcePage() { return sourcePage; }
+    public void setSourcePage(Integer sourcePage) { this.sourcePage = sourcePage; }
+    public boolean isNeedsManualEntry() { return needsManualEntry; }
+    public void setNeedsManualEntry(boolean needsManualEntry) { this.needsManualEntry = needsManualEntry; }
     public Long getImportFileId() { return importFileId; }
     public void setImportFileId(Long importFileId) { this.importFileId = importFileId; }
 }
