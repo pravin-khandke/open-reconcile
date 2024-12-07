@@ -31,6 +31,9 @@
     <junit-jupiter.version>5.11.1</junit-jupiter.version>
     <poi.version>5.3.0</poi.version>
     <opencsv.version>5.9</opencsv.version>
+    <!-- Both released before 2024-12-02, the date of the next scheduled commit -->
+    <tess4j.version>5.13.0</tess4j.version>
+    <pdfbox.version>3.0.3</pdfbox.version>
     <!-- Docker Engine 29 rejects the API version 1.32 that Testcontainers 1.20.2 sends by default -->
     <argLine>-Dapi.version=1.44</argLine>
   </properties>
