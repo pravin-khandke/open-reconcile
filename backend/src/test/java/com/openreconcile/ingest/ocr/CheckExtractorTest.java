@@ -236,4 +236,19 @@ class CheckExtractorTest {
         assertThat(f.fieldConfidence()).isEmpty();
         assertThat(f.lowConfidenceFields()).containsExactlyInAnyOrder("payer", "amount", "date", "chequeNo", "micr");
     }
+
+    @Test
+    void an_at_sign_in_a_numeric_micr_token_is_a_zero() {
+        CheckFields f = extractor.extract(PageBuilder.page().usFrame().line(100, 1000, "|@21000021| 1234567890 5521").build(), USD);
+        assertThat(f.micr()).contains("021000021");
+        assertThat(f.lowConfidenceFields()).doesNotContain("micr");
+    }
+
+    @Test
+    void memo_is_the_text_after_the_memo_or_for_label() {
+        assertThat(extractor.memo(PageBuilder.page().usFrame().build())).isEqualTo("Invoice 8841");
+        assertThat(extractor.memo(PageBuilder.page().line(100, 600, "For: Invoice 2210").build())).isEqualTo("Invoice 2210");
+        assertThat(extractor.memo(PageBuilder.page().line(100, 600, "For sale by owner").build())).isNull();
+        assertThat(extractor.memo(OcrResult.empty())).isNull();
+    }
 }

@@ -348,7 +348,7 @@ public class CheckExtractor {
         return digits >= 10 && digits >= 0.6 * other;
     }
 
-    /** Letters the engine often gives for digits in a mostly numeric token (O for 0, l and I for 1). */
+    /** Letters the engine often gives for digits in a mostly numeric token (O, D or @ for 0, l and I for 1). */
     private static String fixDigits(String text) {
         StringBuilder out = new StringBuilder();
         for (String token : text.split("\\s+")) {
@@ -357,7 +357,7 @@ public class CheckExtractor {
             boolean numeric = digits > 0 && digits >= 3 * letters;
             if (out.length() > 0) out.append(' ');
             for (char c : token.toCharArray()) {
-                if (numeric && (c == 'O' || c == 'o' || c == 'D')) out.append('0');
+                if (numeric && (c == 'O' || c == 'o' || c == 'D' || c == '@')) out.append('0');
                 else if (numeric && (c == 'l' || c == 'I')) out.append('1');
                 else out.append(c);
             }
@@ -423,6 +423,22 @@ public class CheckExtractor {
         String name = String.join(" ", taken).replaceAll("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}.)]+$", "").replaceAll("\\s+", " ");
         if (name.isEmpty()) return null;
         return new Found<>(name, sum / taken.size(), false);
+    }
+
+    // ---- memo
+
+    private static final Pattern MEMO = Pattern.compile("(?i)^(?:memo\\s*[:.\\-]?|(?:for|re)\\s*[:.\\-])\\s*(\\S.*)$");
+
+    /**
+     * The memo text: the first line that starts with {@code Memo}, or with {@code For:} or {@code Re:}, with
+     * that label removed. Null when there is none.
+     */
+    public String memo(OcrResult r) {
+        for (TextLine l : OcrResult.lines(r == null ? List.of() : r.words())) {
+            Matcher m = MEMO.matcher(l.text().trim());
+            if (m.matches()) return m.group(1).trim();
+        }
+        return null;
     }
 
     // ---- confidence of a text range
