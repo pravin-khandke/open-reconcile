@@ -139,6 +139,17 @@ class CheckOcrPluginTest extends IngestTestBase {
     // ---- more engine based checks
 
     @Test
+    void the_committed_sample_files_are_read() throws Exception {
+        needEngine();
+        java.nio.file.Path dir = java.nio.file.Path.of("..", "sample-data", "checks");
+        PaymentRecord us = parse(java.nio.file.Files.readAllBytes(dir.resolve("us-check.png")), "USD").payments().get(0);
+        assertThat(us.amount()).isEqualByComparingTo("1250.00");
+        PaymentRecord in = parse(java.nio.file.Files.readAllBytes(dir.resolve("indian-cheque.png")), "INR").payments().get(0);
+        assertThat(in.amount()).isEqualByComparingTo("125000.00");
+        assertThat(parse(java.nio.file.Files.readAllBytes(dir.resolve("us-checks-3-pages.pdf")), "USD").payments()).hasSize(3);
+    }
+
+    @Test
     void a_slightly_rotated_check_is_still_read() throws Exception {
         needEngine();
         PaymentRecord p = parse(CheckImages.png(CheckImages.rotated(2.0)), "USD").payments().get(0);

@@ -27,6 +27,15 @@ public final class CheckImages {
 
     private CheckImages() {}
 
+    /** Writes the sample files of sample-data/checks. Run with the output folder as the only argument. */
+    public static void main(String[] args) throws IOException {
+        java.nio.file.Path dir = java.nio.file.Path.of(args[0]);
+        java.nio.file.Files.createDirectories(dir);
+        java.nio.file.Files.write(dir.resolve("us-check.png"), png(us()));
+        java.nio.file.Files.write(dir.resolve("indian-cheque.png"), png(indian()));
+        java.nio.file.Files.write(dir.resolve("us-checks-3-pages.pdf"), pdf(List.of(us(), usSecond(), blank())));
+    }
+
     /** A US check: $1,250.00, check 5521, dated Sep 28, 2025. */
     public static BufferedImage us() {
         return draw(new Spec("Acme Trading Co", List.of("123 Main Street", "Springfield IL 62704"), "No. 5521",
