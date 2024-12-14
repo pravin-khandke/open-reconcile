@@ -21,21 +21,28 @@ import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 
 /** Draws FICTIONAL checks with Java2D at about 300 DPI (a 6 x 2.75 inch check is 1800 x 825 pixels). */
-final class CheckImages {
+public final class CheckImages {
     static final int W = 1800;
     static final int H = 825;
 
     private CheckImages() {}
 
     /** A US check: $1,250.00, check 5521, dated Sep 28, 2025. */
-    static BufferedImage us() {
+    public static BufferedImage us() {
         return draw(new Spec("Acme Trading Co", List.of("123 Main Street", "Springfield IL 62704"), "No. 5521",
                 "Sep 28, 2025", "Global Supplies Inc", "$1,250.00", "One thousand two hundred fifty and 00/100 Dollars",
                 "Memo: Invoice 8841", "=021000021= 1234567890= 5521"));
     }
 
+    /** A second US check with other values: $310.75, check 5522, dated 10/03/2025 (read month first for USD). */
+    public static BufferedImage usSecond() {
+        return draw(new Spec("Acme Trading Co", List.of("123 Main Street", "Springfield IL 62704"), "No. 5522",
+                "10/03/2025", "Blue Fabrics LLC", "$310.75", "Three hundred ten and 75/100 Dollars",
+                "Memo: Invoice 8850", "=021000021= 1234567890= 5522"));
+    }
+
     /** An Indian cheque: Rs 1,25,000.00, dated 28/09/2025, with the cheque number only in the MICR band. */
-    static BufferedImage indian() {
+    public static BufferedImage indian() {
         return draw(new Spec("Rao and Sons Trading Pvt Ltd", List.of("Plot 14 MG Road", "Pune 411001"), null,
                 "28/09/2025", "Sharma Industries", "Rs. 1,25,000.00", "Rupees One Lakh Twenty Five Thousand Only",
                 "For: Invoice 2210", "123456 400002012 000010"));
@@ -43,7 +50,7 @@ final class CheckImages {
 
     /** The US check drawn in pale gray on a gray background: hard to read. */
     /** Blurs and speckles the courtesy amount box of the US check so the amount reads with low confidence. */
-    static BufferedImage lowConfidenceAmount(int blur, int speckles, long seed) {
+    public static BufferedImage lowConfidenceAmount(int blur, int speckles, long seed) {
         BufferedImage img = us();
         int x0 = 1380;
         int y0 = 320;
@@ -65,7 +72,7 @@ final class CheckImages {
         return img;
     }
 
-    static BufferedImage lowContrast() {
+    public static BufferedImage lowContrast() {
         BufferedImage img = us();
         Graphics2D g = img.createGraphics();
         g.setColor(new Color(235, 235, 235, 190));
@@ -75,7 +82,7 @@ final class CheckImages {
     }
 
     /** The US check with heavy speckle noise and a blur. */
-    static BufferedImage noisy(long seed) {
+    public static BufferedImage noisy(long seed) {
         BufferedImage img = us();
         Random rnd = new Random(seed);
         for (int i = 0; i < 90_000; i++) {
@@ -93,7 +100,7 @@ final class CheckImages {
     }
 
     /** The US check turned by a few degrees. */
-    static BufferedImage rotated(double degrees) {
+    public static BufferedImage rotated(double degrees) {
         BufferedImage src = us();
         BufferedImage out = new BufferedImage(W, H, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = out.createGraphics();
@@ -105,7 +112,7 @@ final class CheckImages {
         return out;
     }
 
-    static BufferedImage blank() {
+    public static BufferedImage blank() {
         BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         g.setColor(Color.WHITE);
@@ -114,10 +121,10 @@ final class CheckImages {
         return img;
     }
 
-    record Spec(String payer, List<String> address, String number, String date, String payee, String amount,
+    public record Spec(String payer, List<String> address, String number, String date, String payee, String amount,
                 String legal, String memo, String micr) {}
 
-    static BufferedImage draw(Spec s) {
+    public static BufferedImage draw(Spec s) {
         BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
@@ -156,7 +163,7 @@ final class CheckImages {
         return img;
     }
 
-    static byte[] png(BufferedImage img) {
+    public static byte[] png(BufferedImage img) {
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ImageIO.write(img, "png", out);
@@ -166,7 +173,7 @@ final class CheckImages {
         }
     }
 
-    static byte[] jpeg(BufferedImage img) {
+    public static byte[] jpeg(BufferedImage img) {
         try {
             BufferedImage rgb = new BufferedImage(img.getWidth(), img.getHeight(), BufferedImage.TYPE_INT_RGB);
             Graphics2D g = rgb.createGraphics();
@@ -181,7 +188,7 @@ final class CheckImages {
     }
 
     /** A PDF with one image page per check. Each page is the check scaled to 6 x 2.75 inch (432 x 198 pt). */
-    static byte[] pdf(List<BufferedImage> pages) {
+    public static byte[] pdf(List<BufferedImage> pages) {
         try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             for (BufferedImage img : pages) {
                 PDPage page = new PDPage(new PDRectangle(432, 198));
@@ -199,7 +206,7 @@ final class CheckImages {
     }
 
     /** A PDF made of {@code count} empty pages, as small as possible. */
-    static byte[] blankPdf(int count) {
+    public static byte[] blankPdf(int count) {
         try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             for (int i = 0; i < count; i++) doc.addPage(new PDPage(new PDRectangle(50, 50)));
             doc.save(out);

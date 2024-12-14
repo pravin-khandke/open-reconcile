@@ -10,7 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Clears the import related tables and restores the settings these tests change. */
-abstract class IngestTestBase extends AbstractPostgresTest {
+public abstract class IngestTestBase extends AbstractPostgresTest {
     @Autowired protected JdbcTemplate jdbc;
     @Autowired protected SettingsService settings;
 
