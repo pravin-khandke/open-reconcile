@@ -21,8 +21,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -33,7 +35,11 @@ import org.apache.pdfbox.io.IOUtils;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
+import org.apache.pdfbox.pdmodel.graphics.PDXObject;
+import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.springframework.stereotype.Component;
@@ -46,13 +52,16 @@ import org.springframework.stereotype.Component;
  * every field carries its confidence in the record attributes ({@code ocr.confidence.<field>},
  * {@code ocr.low.<field>}, {@code ocr.page}, {@code ocr.micr}).
  *
- * <p>A page whose amount cannot be read never fails the file and never gets a guessed amount. It becomes a
- * record with amount 0.00, direction UNKNOWN and {@code ocr.manual_entry=true}, which the importer stores as
- * UNMATCHED and "needs manual entry". A date that cannot be read is replaced by the day of the import and
- * flagged {@code ocr.low.date}, because every payment needs a date.
+ * <p>A page whose amount or date cannot be read never fails the file and never gets a guessed value. It
+ * becomes a record with direction UNKNOWN and {@code ocr.manual_entry=true} (amount 0.00 when the amount is
+ * missing), which the importer stores as UNMATCHED, not proposable and "needs manual entry". Every payment
+ * row needs a date, so a missing date is filled with today's date (UTC) as a stand in. That placeholder is
+ * flagged {@code ocr.low.date} and never takes part in a duplicate key or in matching.
  *
  * <p>Limits for untrusted files: images above 50 megapixels or 25,000 pixels on a side, PDFs of more than
- * {@value #MAX_PAGES} pages and encrypted PDFs are refused with a clear message.
+ * {@value #MAX_PAGES} pages, encrypted PDFs and PDFs that embed an oversized image are refused with a clear
+ * message. A file fails when {@value #MAX_CONSECUTIVE_TIMEOUTS} pages in a row time out, or when its OCR time budget
+ * (30 minutes) is used up.
  */
 @Component
 public class CheckOcrPlugin implements FileTypePlugin {
@@ -62,6 +71,36 @@ public class CheckOcrPlugin implements FileTypePlugin {
     private static final int MAX_PAYER = 255;
     private static final int MAX_NARRATION = 1000;
     private static final List<String> TYPES = List.of(".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff");
+
+    /** Most consecutive pages that may time out before the whole file is failed. */
+    static final int MAX_CONSECUTIVE_TIMEOUTS = 3;
+    private static final int MAX_FORM_DEPTH = 8;
+    private static final int MAX_RESOURCES_VISITED = 10_000;
+
+    private volatile long fileBudgetMillis = 30L * 60 * 1000;
+    private volatile Clock clock = Clock.systemUTC();
+
+    /** Total OCR time one file may use. Tests shorten it. */
+    void setFileBudgetMillis(long millis) {
+        this.fileBudgetMillis = millis;
+    }
+
+    /** The clock for the placeholder date of a page whose date cannot be read. Tests replace it. */
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    /** Time and timeout bookkeeping of one file. */
+    private static final class Run {
+        final long deadlineNanos;
+        final long budgetMillis;
+        int consecutiveTimeouts;
+
+        Run(long budgetMillis) {
+            this.budgetMillis = budgetMillis;
+            this.deadlineNanos = System.nanoTime() + budgetMillis * 1_000_000L;
+        }
+    }
 
     private final OcrService ocr;
     private final CheckExtractor extractor;
@@ -113,8 +152,9 @@ public class CheckOcrPlugin implements FileTypePlugin {
         ExtractionHints hints = new ExtractionHints(currency, settings.getDecimal(SettingKey.OCR_LOW_CONFIDENCE).doubleValue());
         List<PaymentRecord> payments = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
+        Run run = new Run(fileBudgetMillis);
         if (isPdf(bytes)) {
-            readPdf(bytes, hints, payments, warnings);
+            readPdf(bytes, hints, payments, warnings, run);
         } else {
             BufferedImage img;
             try {
@@ -122,13 +162,13 @@ public class CheckOcrPlugin implements FileTypePlugin {
             } catch (OcrException e) {
                 throw new ParseException(e.getMessage(), 0, e);
             }
-            payments.add(readPage(img, 1, hints, warnings));
+            payments.add(readPage(img, 1, hints, warnings, run));
         }
         return new ParseResult(payments, null, null, warnings);
     }
 
-    private void readPdf(byte[] bytes, ExtractionHints hints, List<PaymentRecord> payments, List<String> warnings)
-            throws ParseException {
+    private void readPdf(byte[] bytes, ExtractionHints hints, List<PaymentRecord> payments, List<String> warnings,
+                         Run run) throws ParseException {
         try (PDDocument doc = Loader.loadPDF(bytes, "", null, null, IOUtils.createTempFileOnlyStreamCache())) {
             if (doc.isEncrypted()) throw new ParseException("the PDF is encrypted, remove the protection and upload it again");
             int pages = doc.getNumberOfPages();
@@ -137,10 +177,11 @@ public class CheckOcrPlugin implements FileTypePlugin {
                 throw new ParseException("the PDF has " + pages + " pages, the limit is " + MAX_PAGES + " pages per file");
             }
             PDFRenderer renderer = new PDFRenderer(doc);
+            renderer.setSubsamplingAllowed(true);
             for (int i = 0; i < pages; i++) {
                 int pageNo = i + 1;
                 BufferedImage img = renderPage(doc, renderer, i, pageNo);
-                payments.add(readPage(img, pageNo, hints, warnings));
+                payments.add(readPage(img, pageNo, hints, warnings, run));
                 img.flush();   // never hold more than one rendered page
             }
         } catch (InvalidPasswordException e) {
@@ -163,6 +204,7 @@ public class CheckOcrPlugin implements FileTypePlugin {
             } catch (OcrException e) {
                 throw new ParseException(e.getMessage());
             }
+            checkEmbeddedImages(page.getResources(), pageNo, 0, new IdentityHashMap<>());
             return renderer.renderImageWithDPI(index, RENDER_DPI, ImageType.GRAY);
         } catch (IOException | RuntimeException e) {
             throw new ParseException("page " + pageNo + " could not be rendered, the PDF may be corrupt", 0, e);
@@ -171,15 +213,50 @@ public class CheckOcrPlugin implements FileTypePlugin {
         }
     }
 
-    private PaymentRecord readPage(BufferedImage img, int pageNo, ExtractionHints hints, List<String> warnings)
+    /**
+     * A small page can hold an image that declares a huge size in its header and compresses to a few bytes.
+     * Every image XObject of the page, and of the form XObjects inside it (depth limited, each visited once),
+     * is checked with the same limits as an uploaded image before anything is rendered. Inline images and
+     * patterns are not walked: PDFBox subsampling bounds the cost of those.
+     */
+    private static void checkEmbeddedImages(PDResources res, int pageNo, int depth, IdentityHashMap<Object, Boolean> seen)
+            throws ParseException, IOException {
+        if (res == null || depth > MAX_FORM_DEPTH) return;
+        for (org.apache.pdfbox.cos.COSName name : res.getXObjectNames()) {
+            if (seen.size() > MAX_RESOURCES_VISITED) return;
+            PDXObject x = res.getXObject(name);
+            if (x == null || seen.put(x.getCOSObject(), Boolean.TRUE) != null) continue;
+            if (x instanceof PDImageXObject img) {
+                try {
+                    PageImages.checkSize(img.getWidth(), img.getHeight(), "an image on page " + pageNo);
+                } catch (OcrException e) {
+                    throw new ParseException(e.getMessage());
+                }
+            } else if (x instanceof PDFormXObject form) {
+                checkEmbeddedImages(form.getResources(), pageNo, depth + 1, seen);
+            }
+        }
+    }
+
+    private PaymentRecord readPage(BufferedImage img, int pageNo, ExtractionHints hints, List<String> warnings, Run run)
             throws ParseException {
+        if (System.nanoTime() > run.deadlineNanos) {
+            throw new ParseException("the OCR time budget of " + Math.max(1, run.budgetMillis / 60_000)
+                    + " minutes ran out at page " + pageNo + ", the file was not imported");
+        }
         OcrResult result;
         try {
             result = ocr.recognize(img);
+            run.consecutiveTimeouts = 0;
         } catch (OcrException e) {
             if (e.getMessage() != null && e.getMessage().startsWith("OCR engine not available")) {
                 throw new ParseException(e.getMessage(), 0, e);
             }
+            if (e.isTimeout() && ++run.consecutiveTimeouts >= MAX_CONSECUTIVE_TIMEOUTS) {
+                throw new ParseException("OCR timed out on " + run.consecutiveTimeouts + " pages in a row (up to page "
+                        + pageNo + "), the file was not imported");
+            }
+            if (!e.isTimeout()) run.consecutiveTimeouts = 0;
             warnings.add("page " + pageNo + ": " + e.getMessage() + ", enter the check by hand");
             result = OcrResult.empty();
         }
@@ -197,23 +274,25 @@ public class CheckOcrPlugin implements FileTypePlugin {
         for (String field : new TreeSet<>(f.lowConfidenceFields())) attrs.put("ocr.low." + field, "true");
         if (f.micr() != null) attrs.put("ocr.micr", f.micr());
 
-        boolean manual = f.amount() == null;
+        // An unreadable amount or date is never guessed: the page waits for a reviewer to type it in.
+        boolean manual = f.amount() == null || f.date() == null;
         if (manual) attrs.put("ocr.manual_entry", "true");
-        LocalDate date = f.date();
-        if (date == null) date = LocalDate.now();
+        // Every payment row needs a date. The placeholder is only a stand in and never part of a duplicate key.
+        LocalDate date = f.date() == null ? LocalDate.now(clock) : f.date();
 
         String narration = narration(f.micr(), memo);
         String payer = f.payer() == null ? null : cap(f.payer(), MAX_PAYER);
-        PaymentRecord record = new PaymentRecord(manual ? BigDecimal.ZERO.setScale(2) : f.amount(), hints.currency(), date, null,
+        PaymentRecord record = new PaymentRecord(f.amount() == null ? BigDecimal.ZERO.setScale(2) : f.amount(), hints.currency(), date, null,
                 null, f.chequeNo(), narration, payer, manual ? Direction.UNKNOWN : Direction.CREDIT, false, null, "CHECK", attrs);
 
         for (String w : f.warnings()) warnings.add("page " + pageNo + ": " + w);
-        if (manual) {
+        if (f.amount() == null) {
             warnings.add("page " + pageNo + ": the amount could not be read, it needs manual entry");
+        } else if (f.date() == null) {
+            warnings.add("page " + pageNo + ": the date could not be read, it needs manual entry");
         } else if (!f.lowConfidenceFields().isEmpty()) {
             warnings.add("page " + pageNo + ": please check " + String.join(", ", new TreeSet<>(f.lowConfidenceFields())));
         }
-        if (f.date() == null) warnings.add("page " + pageNo + ": the date could not be read, the import date is used until it is corrected");
         return record;
     }
 

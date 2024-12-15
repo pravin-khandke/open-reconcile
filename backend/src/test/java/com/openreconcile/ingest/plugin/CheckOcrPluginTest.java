@@ -280,14 +280,158 @@ class CheckOcrPluginTest extends IngestTestBase {
     }
 
     @Test
-    void unavailable_ocr_fails_the_import_with_that_message_and_stores_nothing() throws Exception {
-        // the real service is replaced for one call through a plugin built on a stub
-        OcrService off = new OcrService(settings, "", 5) {
-            @Override public String unavailableReason() { return "the Tesseract library could not be loaded (UnsatisfiedLinkError)"; }
+    void unavailable_ocr_fails_a_real_import_with_that_message_and_stores_nothing() throws Exception {
+        // a language without data makes the real engine unavailable
+        settings.apply(Map.of(SettingKey.OCR_LANGUAGE.name(), "xyz"), "test");
+        try {
+            ImportFile f = upload("check.png", CheckImages.png(CheckImages.us()), "USD");
+            assertThat(f.getStatus()).isEqualTo("FAILED");
+            assertThat(f.getMessage()).startsWith("[check-ocr] OCR engine not available: ").contains("xyz.traineddata")
+                    .doesNotContain("/Users").doesNotContain("/opt").doesNotContain("Exception");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM payment", Integer.class)).isZero();
+        } finally {
+            settings.apply(Map.of(SettingKey.OCR_LANGUAGE.name(), SettingKey.OCR_LANGUAGE.defaultValue()), "test");
+        }
+    }
+
+    // ---- time limits, no engine needed
+
+    /** A service that needs no engine and answers every page with the given behaviour. */
+    private OcrService stub(int[] calls, boolean timeout, long sleepMs) {
+        return new OcrService(settings, "", 5) {
+            @Override public String unavailableReason() { return null; }
+            @Override public com.openreconcile.ingest.ocr.OcrResult recognize(java.awt.image.BufferedImage i)
+                    throws com.openreconcile.ingest.ocr.OcrException {
+                calls[0]++;
+                if (sleepMs > 0) {
+                    try {
+                        Thread.sleep(sleepMs);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                if (timeout) throw new com.openreconcile.ingest.ocr.OcrException("OCR took longer than 60 seconds", true, null);
+                return com.openreconcile.ingest.ocr.OcrResult.empty();
+            }
         };
-        assertThatThrownBy(() -> new CheckOcrPlugin(off, extractor, settings)
-                .parse(new ByteArrayInputStream(new byte[] {1}), ParseContext.empty()))
-                .hasMessageContaining("UnsatisfiedLinkError").hasMessageNotContaining("/Users");
+    }
+
+    @Test
+    void three_timeouts_in_a_row_fail_the_file_and_stop_calling_the_engine() {
+        int[] calls = new int[1];
+        CheckOcrPlugin p = new CheckOcrPlugin(stub(calls, true, 0), extractor, settings);
+        assertThatThrownBy(() -> p.parse(new ByteArrayInputStream(CheckImages.blankPdf(50)), ParseContext.empty()))
+                .isInstanceOf(ParseException.class).hasMessageContaining("3 pages in a row").hasMessageContaining("page 3");
+        assertThat(calls[0]).isEqualTo(3);
+    }
+
+    @Test
+    void a_slow_file_fails_when_its_ocr_time_budget_is_used_up() {
+        int[] calls = new int[1];
+        CheckOcrPlugin p = new CheckOcrPlugin(stub(calls, false, 30), extractor, settings);
+        p.setFileBudgetMillis(100);
+        assertThatThrownBy(() -> p.parse(new ByteArrayInputStream(CheckImages.blankPdf(100)), ParseContext.empty()))
+                .isInstanceOf(ParseException.class).hasMessageContaining("time budget");
+        assertThat(calls[0]).isLessThan(100);
+    }
+
+    @Test
+    void an_isolated_timeout_only_makes_that_page_a_manual_entry() throws Exception {
+        int[] calls = new int[1];
+        OcrService flaky = new OcrService(settings, "", 5) {
+            @Override public String unavailableReason() { return null; }
+            @Override public com.openreconcile.ingest.ocr.OcrResult recognize(java.awt.image.BufferedImage i)
+                    throws com.openreconcile.ingest.ocr.OcrException {
+                if (++calls[0] % 2 == 1) throw new com.openreconcile.ingest.ocr.OcrException("OCR took longer than 60 seconds", true, null);
+                return com.openreconcile.ingest.ocr.OcrResult.empty();
+            }
+        };
+        ParseResult r = new CheckOcrPlugin(flaky, extractor, settings)
+                .parse(new ByteArrayInputStream(CheckImages.blankPdf(6)), ParseContext.empty());
+        assertThat(r.payments()).hasSize(6).allMatch(p -> "true".equals(p.attributes().get("ocr.manual_entry")));
+    }
+
+    // ---- embedded images in a PDF
+
+    private byte[] pdfWithDeclaredImage(int declaredW, int declaredH, boolean insideForm) throws Exception {
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            var box = new org.apache.pdfbox.pdmodel.common.PDRectangle(100, 100);
+            PDPage page = new PDPage(box);
+            doc.addPage(page);
+            var img = org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory.createFromImage(doc,
+                    new java.awt.image.BufferedImage(10, 10, java.awt.image.BufferedImage.TYPE_INT_RGB));
+            img.getCOSObject().setInt(org.apache.pdfbox.cos.COSName.WIDTH, declaredW);
+            img.getCOSObject().setInt(org.apache.pdfbox.cos.COSName.HEIGHT, declaredH);
+            if (insideForm) {
+                var form = new org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream(doc);
+                form.setBBox(box);
+                form.setResources(new org.apache.pdfbox.pdmodel.PDResources());
+                try (var fcs = new org.apache.pdfbox.pdmodel.PDPageContentStream(doc, form,
+                        form.getStream().createOutputStream(org.apache.pdfbox.cos.COSName.FLATE_DECODE))) {
+                    fcs.drawImage(img, 0, 0, 100, 100);
+                }
+                try (var cs = new org.apache.pdfbox.pdmodel.PDPageContentStream(doc, page)) {
+                    cs.drawForm(form);
+                }
+            } else {
+                try (var cs = new org.apache.pdfbox.pdmodel.PDPageContentStream(doc, page)) {
+                    cs.drawImage(img, 0, 0, 100, 100);
+                }
+            }
+            doc.save(out);
+            return out.toByteArray();
+        }
+    }
+
+    @Test
+    void a_small_pdf_page_that_embeds_an_oversized_image_is_rejected_before_rendering() throws Exception {
+        byte[] direct = pdfWithDeclaredImage(30_000, 30_000, false);
+        assertThat(direct.length).isLessThan(20_000);
+        assertThatThrownBy(() -> parse(direct, "USD")).isInstanceOf(ParseException.class)
+                .hasMessageContaining("page 1").hasMessageContaining("too large");
+        byte[] nested = pdfWithDeclaredImage(8_000, 8_000, true);   // 64 megapixels
+        assertThatThrownBy(() -> parse(nested, "USD")).isInstanceOf(ParseException.class)
+                .hasMessageContaining("page 1").hasMessageContaining("megapixels");
+    }
+
+    // ---- unreadable or missing date
+
+    private static CheckImages.Spec undated() {
+        return new CheckImages.Spec("Acme Trading Co", List.of("123 Main Street", "Springfield IL 62704"), "No. 5530",
+                "", "Global Supplies Inc", "$410.00", "Four hundred ten and 00/100 Dollars", "Memo: Invoice 9001",
+                "=021000021= 1234567890= 5530");
+    }
+
+    @Test
+    void a_check_with_an_amount_but_no_date_is_a_manual_entry_with_a_clock_based_placeholder() throws Exception {
+        needEngine();
+        CheckOcrPlugin p = new CheckOcrPlugin(ocr, extractor, settings);
+        p.setClock(java.time.Clock.fixed(java.time.Instant.parse("2025-10-20T23:30:00Z"), java.time.ZoneOffset.UTC));
+        PaymentRecord r = p.parse(new ByteArrayInputStream(CheckImages.png(CheckImages.draw(undated()))),
+                new ParseContext(Map.of("currency", "USD"))).payments().get(0);
+        assertThat(r.amount()).isEqualByComparingTo("410.00");
+        assertThat(r.date()).isEqualTo(LocalDate.of(2025, 10, 20));
+        assertThat(r.direction()).isEqualTo(Direction.UNKNOWN);
+        assertThat(r.attributes()).containsEntry("ocr.manual_entry", "true").containsEntry("ocr.low.date", "true")
+                .doesNotContainKey("ocr.low.amount");
+    }
+
+    @Test
+    void an_undated_check_is_stored_for_manual_entry_and_never_deduplicated() throws Exception {
+        needEngine();
+        byte[] a = CheckImages.png(CheckImages.draw(undated()));
+        byte[] b = CheckImages.jpeg(CheckImages.draw(undated()));   // other bytes, same check
+        assertThat(upload("a.png", a, "USD").getStatus()).isEqualTo("DONE");
+        assertThat(upload("b.jpg", b, "USD").getStatus()).isEqualTo("DONE");
+        var rows = jdbc.queryForList("SELECT status, proposable, needs_manual_entry, amount, ocr_confidence->'low' AS low FROM payment");
+        assertThat(rows).hasSize(2);
+        for (var row : rows) {
+            assertThat(row.get("status")).isEqualTo("UNMATCHED");
+            assertThat(row.get("proposable")).isEqualTo(false);
+            assertThat(row.get("needs_manual_entry")).isEqualTo(true);
+            assertThat((BigDecimal) row.get("amount")).isEqualByComparingTo("410.00");
+            assertThat(row.get("low").toString()).contains("date");
+        }
     }
 
     // ---- claiming files
