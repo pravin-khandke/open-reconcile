@@ -104,20 +104,79 @@ class OcrServiceTest extends AbstractPostgresTest {
         }
     }
 
-    @Test
-    void a_timeout_is_reported_as_a_timeout() throws Exception {
-        needEngine();
-        OcrService slow = new OcrService(settings, "", 1) {
-            @Override java.util.List<net.sourceforge.tess4j.Word> runEngine(java.nio.file.Path d, String l, BufferedImage i) {
-                try {
-                    Thread.sleep(5000);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-                return java.util.List.of();
+    /** An OcrService that needs no engine: it reports itself available and runs the given fake engine. */
+    private OcrService fake(long timeoutMs, long graceMs, java.util.function.Supplier<java.util.List<OcrWord>> engine) {
+        OcrService s = new OcrService(settings, "", 1) {
+            @Override public String unavailableReason() { return null; }
+            @Override java.nio.file.Path tessdataDir(String lang) { return java.nio.file.Path.of("."); }
+            @Override java.util.List<OcrWord> runEngine(java.nio.file.Path d, String l, BufferedImage i, long t) {
+                return engine.get();
             }
         };
+        s.setTimeoutMillis(timeoutMs, graceMs);
+        return s;
+    }
+
+    private static long liveOcrThreads() {
+        return Thread.getAllStackTraces().keySet().stream().filter(t -> t.getName().equals("ocr-page") && t.isAlive()).count();
+    }
+
+    @Test
+    void a_timeout_is_reported_as_a_timeout_without_needing_the_engine() {
+        OcrService slow = fake(100, 100, () -> {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return java.util.List.of();
+        });
         assertThatThrownBy(() -> slow.recognize(CheckImages.blank())).isInstanceOfSatisfying(OcrException.class,
                 e -> assertThat(e.isTimeout()).isTrue());
+    }
+
+    @Test
+    void repeated_timeouts_of_a_stuck_engine_do_not_pile_up_threads() throws Exception {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        // an engine that ignores its deadline and cannot be interrupted, like a stuck native call
+        OcrService stuck = fake(50, 50, () -> {
+            while (true) {
+                try {
+                    if (release.await(10, java.util.concurrent.TimeUnit.SECONDS)) return java.util.List.of();
+                } catch (InterruptedException ignored) {
+                    // keep going: native code does not see interrupts
+                }
+            }
+        });
+        long before = liveOcrThreads();
+        try {
+            for (int i = 0; i < 20; i++) {
+                assertThatThrownBy(() -> stuck.recognize(CheckImages.blank())).isInstanceOfSatisfying(OcrException.class,
+                        e -> assertThat(e.isTimeout()).isTrue());
+            }
+            assertThat(liveOcrThreads() - before).isLessThanOrEqualTo(1);
+            assertThat(OcrService.orphanedWorkers()).isEqualTo(1);
+        } finally {
+            release.countDown();
+        }
+        long end = System.currentTimeMillis() + 5000;
+        while ((OcrService.orphanedWorkers() > 0 || liveOcrThreads() > before) && System.currentTimeMillis() < end) Thread.sleep(20);
+        assertThat(OcrService.orphanedWorkers()).isZero();
+        assertThat(liveOcrThreads()).isEqualTo(before);
+    }
+
+    @Test
+    void the_native_engine_really_stops_when_its_deadline_passes() throws Exception {
+        needEngine();
+        OcrService quick = new OcrService(settings, "", 1);
+        quick.setTimeoutMillis(1, 5000);
+        long start = System.nanoTime();
+        assertThatThrownBy(() -> quick.recognize(CheckImages.us())).isInstanceOfSatisfying(OcrException.class,
+                e -> assertThat(e.isTimeout()).isTrue());
+        assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(4000);
+        assertThat(OcrService.orphanedWorkers()).isZero();
+        // and the same service still reads normally with a normal limit
+        quick.setTimeoutMillis(60_000, 5000);
+        assertThat(quick.recognize(CheckImages.us()).words()).isNotEmpty();
     }
 }

@@ -14,9 +14,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import net.sourceforge.tess4j.ITesseract;
-import net.sourceforge.tess4j.Tesseract;
-import net.sourceforge.tess4j.Word;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -43,8 +40,9 @@ public class OcrService {
     private static final Logger log = LoggerFactory.getLogger(OcrService.class);
     private static final List<String> TESSDATA_DIRS = List.of("/opt/homebrew/share/tessdata",
             "/usr/share/tesseract-ocr/5/tessdata", "/usr/share/tessdata", "/usr/local/share/tessdata");
-    private static final int PAGE_SEG_MODE_SPARSE_TEXT = 11;
-    private static final int RIL_WORD = 3;
+    /** Extra time a worker gets beyond the page limit to notice the cancel before it is counted as orphaned. */
+    private volatile long graceMillis = 5_000;
+    private static final java.util.concurrent.atomic.AtomicInteger ORPHANS = new java.util.concurrent.atomic.AtomicInteger();
 
     static {
         // Must be set before JNA loads the native library for the first time.
@@ -58,7 +56,7 @@ public class OcrService {
 
     private final SettingsService settings;
     private final String tessdataProperty;
-    private final int timeoutSeconds;
+    private volatile long timeoutMillis;
     private volatile String probeResult;   // null = not probed, "" = available, else the reason
     private final Object probeLock = new Object();
 
@@ -66,7 +64,7 @@ public class OcrService {
                       @Value("${app.ocr.page-timeout-seconds:60}") int timeoutSeconds) {
         this.settings = settings;
         this.tessdataProperty = tessdataProperty == null ? "" : tessdataProperty.trim();
-        this.timeoutSeconds = Math.max(1, timeoutSeconds);
+        this.timeoutMillis = Math.max(1, timeoutSeconds) * 1000L;
     }
 
     /** The language codes in use, for example {@code eng} or {@code eng+hin}. */
@@ -103,7 +101,7 @@ public class OcrService {
         }
         try {
             BufferedImage blank = new BufferedImage(64, 64, BufferedImage.TYPE_BYTE_GRAY);
-            engine(dir, lang).getWords(blank, RIL_WORD);
+            runEngine(dir, lang, ImagePreprocessor.prepare(blank), 30_000);
             return null;
         } catch (Throwable t) {
             if (t instanceof OutOfMemoryError) throw (OutOfMemoryError) t;
@@ -113,7 +111,7 @@ public class OcrService {
     }
 
     /** The first tessdata folder that holds every language file, or null. */
-    private Path tessdataDir(String lang) {
+    Path tessdataDir(String lang) {
         List<String> candidates = new ArrayList<>();
         String env = System.getenv("TESSDATA_PREFIX");
         if (env != null && !env.isBlank()) {
@@ -133,19 +131,23 @@ public class OcrService {
         return null;
     }
 
-    private static ITesseract engine(Path tessdata, String lang) {
-        Tesseract t = new Tesseract();
-        t.setDatapath(tessdata.toString());
-        t.setLanguage(lang);
-        t.setOcrEngineMode(1);   // LSTM
-        t.setPageSegMode(PAGE_SEG_MODE_SPARSE_TEXT);
-        t.setVariable("user_defined_dpi", "300");
-        return t;
+    /**
+     * One engine call. It must stop by itself within {@code timeoutMillis} (the native engine does, through its
+     * cancel callback). A test replaces it to simulate a slow or stuck engine.
+     */
+    List<OcrWord> runEngine(Path tessdata, String lang, BufferedImage gray, long timeoutMillis) throws OcrException {
+        return NativeEngine.read(tessdata, lang, gray, timeoutMillis);
     }
 
-    /** One engine call. A test replaces it to simulate a slow engine. */
-    List<Word> runEngine(Path tessdata, String lang, BufferedImage image) {
-        return engine(tessdata, lang).getWords(image, RIL_WORD);
+    /** Shortens the page time limit and the grace period, for tests. */
+    void setTimeoutMillis(long millis, long graceMillis) {
+        this.timeoutMillis = millis;
+        this.graceMillis = graceMillis;
+    }
+
+    /** Number of timed out calls whose worker thread has not finished yet. */
+    static int orphanedWorkers() {
+        return ORPHANS.get();
     }
 
     /** Reads an image file (PNG, JPEG, TIFF and so on). Oversized or corrupt images throw {@link OcrException}. */
@@ -160,39 +162,53 @@ public class OcrService {
         Path dir = tessdataDir(lang);
         if (dir == null) throw new OcrException("OCR engine not available: no tessdata for " + lang);
         PageImages.checkSize(image.getWidth(), image.getHeight(), "the page image");
-        BufferedImage prepared = ImagePreprocessor.prepare(image);
+        if (ORPHANS.get() > 0) {
+            // an earlier call is still stuck in the native engine: do not start another one beside it
+            throw new OcrException("a previous OCR call is still running, this page was not read", true, null);
+        }
+        BufferedImage prepared;
+        try {
+            prepared = ImagePreprocessor.prepare(image);
+        } catch (OutOfMemoryError e) {
+            throw new OcrException("the page image is too large to process", false, e);
+        }
+        long limit = timeoutMillis;
 
+        java.util.concurrent.atomic.AtomicBoolean abandoned = new java.util.concurrent.atomic.AtomicBoolean();
         ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "ocr-page");
             t.setDaemon(true);
             return t;
         });
         try {
-            Future<List<Word>> f = worker.submit(() -> runEngine(dir, lang, prepared));
-            List<Word> raw;
+            Future<List<OcrWord>> f = worker.submit(() -> {
+                try {
+                    return runEngine(dir, lang, prepared, limit);
+                } finally {
+                    if (abandoned.compareAndSet(true, false)) ORPHANS.decrementAndGet();
+                }
+            });
+            List<OcrWord> words;
             try {
-                raw = f.get(timeoutSeconds, TimeUnit.SECONDS);
+                words = f.get(limit + graceMillis, TimeUnit.MILLISECONDS);
             } catch (TimeoutException e) {
+                // The engine ignored its own deadline. Count it so no further page is started until it ends.
+                ORPHANS.incrementAndGet();
+                abandoned.set(true);
+                if (f.isDone() && abandoned.compareAndSet(true, false)) ORPHANS.decrementAndGet();
                 f.cancel(true);
-                throw new OcrException("OCR took longer than " + timeoutSeconds + " seconds", true, e);
+                throw new OcrException("OCR took longer than " + Math.max(1, limit / 1000) + " seconds", true, e);
             } catch (InterruptedException e) {
                 f.cancel(true);
                 Thread.currentThread().interrupt();
                 throw new OcrException("OCR was interrupted");
             } catch (ExecutionException e) {
+                if (e.getCause() instanceof OcrException oe) throw oe;
                 throw new OcrException("OCR failed on this page: " + e.getCause().getClass().getSimpleName(), false, e.getCause());
-            }
-            List<OcrWord> words = new ArrayList<>();
-            for (Word w : raw) {
-                String text = w.getText() == null ? "" : w.getText().trim();
-                if (text.isEmpty()) continue;
-                var b = w.getBoundingBox();
-                double conf = w.getConfidence() < 0 ? 0 : w.getConfidence() / 100.0;
-                words.add(new OcrWord(text, conf, b.x, b.y, b.width, b.height));
             }
             return OcrResult.ofWords(words);
         } finally {
-            worker.shutdownNow();
+            worker.shutdown();
         }
     }
 }
