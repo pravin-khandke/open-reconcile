@@ -33,6 +33,18 @@ Import rules:
 - Amounts may have at most 4 decimal places and the currency must be enabled in the settings.
 - Known limitation: a statement row with no UTR, cheque number or reference has no row level key, so it is always imported. Two overlapping exports of the same statement can therefore double count such rows (for example two bank fees of the same amount on one day). Import each period once, or give the bank file a reference column.
 
+## Checks and OCR
+
+The built-in plugin `check-ocr` reads scanned checks from `.pdf`, `.png`, `.jpg`, `.jpeg`, `.tif` and `.tiff` files. A PDF gives one payment per page (each page is rendered at 300 DPI), an image file gives one payment. The OCR engine is Tesseract 5 through tess4j. Each payment is stored with source CHECK_OCR, status NEW, and goes to human review like every other import, it is never approved automatically.
+
+- The payer, amount, date, check number and MICR line are read from the image. The confidence of each field is stored in `payment.ocr_confidence` and the page number in `payment.source_page`. A field under `OCR_LOW_CONFIDENCE` (default 0.70) is flagged for review.
+- MICR digits are only approximated by Tesseract (it has no E-13B model). A US routing number is checked with the ABA checksum, but a human must always review the MICR result.
+- A page whose amount cannot be read is not guessed. It is stored as UNMATCHED with amount 0.00, `needs_manual_entry = true` and `proposable = false`, so a reviewer can fill it in.
+- Limits for untrusted files: images up to 50 megapixels and 25,000 pixels on a side, PDFs up to 500 pages, no encrypted PDFs, and 60 seconds of OCR per page (`app.ocr.page-timeout-seconds`). A page that runs out of time counts as unreadable.
+- The language comes from the setting `OCR_LANGUAGE` (default `eng`, for example `eng+hin`). The Docker image contains English only. To add a language, install its data package in `backend/Dockerfile`, for example `tesseract-ocr-hin` next to `tesseract-ocr-eng`, rebuild, and set `OCR_LANGUAGE` to the codes you installed (`eng+hin`). Outside Docker, install Tesseract 5 and the language data yourself and point `TESSDATA_PREFIX` (or `app.ocr.tessdata-path`) at the tessdata folder. On macOS with Homebrew the libraries in `/opt/homebrew/lib` are found automatically.
+- If the engine or the language data is missing, the plugin still loads, and an import of a check file fails with `OCR engine not available: <reason>`.
+- Sample files are in `sample-data/checks/` (fictional checks drawn by the tests).
+
 Retention: the original uploads are kept under `APP_STORAGE_DIR` (default `/data/uploads`) and deleted by a daily job (03:15, change with `APP_RETENTION_CRON`) once they are older than `RETENTION_DAYS`. Payments, invoices, import rows and the audit log are kept.
 
 ## Development
