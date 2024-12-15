@@ -240,7 +240,7 @@ public class ImportPersister {
                 boolean reversal = r.entryDescription() != null
                         && r.entryDescription().trim().toUpperCase(Locale.ROOT).equals("REVERSAL");
                 boolean returnEntry = r.returnEntry() || reversal;
-                boolean manualEntry = "true".equals(r.attributes().get("ocr.manual_entry"));
+                boolean manualEntry = source == PaymentSource.CHECK_OCR && "true".equals(r.attributes().get("ocr.manual_entry"));
                 boolean proposable = !manualEntry && !returnEntry && direction != Direction.DEBIT;
                 // A page whose amount could not be read has no row level key, so it is always imported.
                 List<String> keys = manualEntry ? List.of() : keys(proposable, source, amount, r.date(), utr, cheque, ref);

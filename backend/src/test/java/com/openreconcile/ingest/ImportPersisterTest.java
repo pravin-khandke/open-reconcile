@@ -343,4 +343,15 @@ class ImportPersisterTest extends IngestTestBase {
         assertThat(row.get("source_page")).isNull();
         assertThat(row.get("needs_manual_entry")).isEqualTo(false);
     }
+
+    @Test
+    void manual_entry_attribute_is_ignored_for_other_sources() {
+        PaymentRecord r = new PaymentRecord(new BigDecimal("12.00"), "USD", D, null, "UTRX", null, null, "P", Direction.CREDIT,
+                false, null, "STATEMENT", Map.of("ocr.manual_entry", "true"));
+        run(pays(r));
+        var row = jdbc.queryForMap("SELECT status, proposable, needs_manual_entry FROM payment");
+        assertThat(row.get("status")).isEqualTo("NEW");
+        assertThat(row.get("proposable")).isEqualTo(true);
+        assertThat(row.get("needs_manual_entry")).isEqualTo(false);
+    }
 }
