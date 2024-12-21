@@ -86,7 +86,6 @@ class CheckExtractorTest {
             "2025-09-28|USD|2025-09-28", "28 Sep 2025|USD|2025-09-28", "Sep 28, 2025|USD|2025-09-28",
             "September 28, 2025|INR|2025-09-28", "28th September 2025|INR|2025-09-28",
             "28/09/2025|USD|2025-09-28", "09/28/2025|INR|2025-09-28",
-            "05/06/2025|INR|2025-06-05", "05/06/2025|USD|2025-05-06",
             "28.09.25|INR|2025-09-28", "09-28-25|USD|2025-09-28"})
     void date_formats_and_day_month_order(String text, String currency, String expected) {
         CheckFields f = extractor.extract(PageBuilder.page().usFrame().line(1700, 250, "Date " + text)
@@ -250,5 +249,43 @@ class CheckExtractorTest {
         assertThat(extractor.memo(PageBuilder.page().line(100, 600, "For: Invoice 2210").build())).isEqualTo("Invoice 2210");
         assertThat(extractor.memo(PageBuilder.page().line(100, 600, "For sale by owner").build())).isNull();
         assertThat(extractor.memo(OcrResult.empty())).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"05/06/2025|INR|2025-06-05", "05/06/2025|USD|2025-05-06", "3.4.25|INR|2025-04-03"})
+    void an_ambiguous_numeric_date_follows_the_currency_convention_but_is_flagged(String text, String currency, String expected) {
+        CheckFields f = extractor.extract(PageBuilder.page().usFrame().line(1700, 250, "Date " + text)
+                .line(2000, 450, "$10.00").build(), new ExtractionHints(currency, 0.70));
+        assertThat(f.date()).isEqualTo(LocalDate.parse(expected));
+        assertThat(f.lowConfidenceFields()).contains("date");
+        assertThat(f.isMissing("date")).isFalse();
+        assertThat(f.warnings()).contains("day and month order assumed");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"05/05/2025", "28/09/2025", "09/28/2025", "2025-05-06", "5 May 2025"})
+    void equal_parts_or_a_part_above_12_or_a_named_month_are_not_ambiguous(String text) {
+        CheckFields f = extractor.extract(PageBuilder.page().usFrame().line(1700, 250, "Date " + text)
+                .line(2000, 450, "$10.00").build(), INR);
+        assertThat(f.date()).isNotNull();
+        assertThat(f.lowConfidenceFields()).doesNotContain("date");
+        assertThat(f.warnings()).doesNotContain("day and month order assumed");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"28.09.2025", "28.09.25", "31.02.2025", "2025-09-28", "28/09/2025", "Sep 28, 2025"})
+    void a_date_is_never_read_as_an_amount(String text) {
+        CheckFields f = extractor.extract(PageBuilder.page().usFrame().line(1700, 250, "Date " + text).build(), INR);
+        assertThat(f.amount()).isNull();
+        assertThat(f.isMissing("amount")).isTrue();
+        assertThat(f.lowConfidenceFields()).contains("amount");
+    }
+
+    @Test
+    void a_dotted_date_does_not_compete_with_the_real_amount() {
+        CheckFields f = extractor.extract(PageBuilder.page().usFrame().line(1700, 250, "Date 28.09.2025")
+                .line(2000, 450, "1,250.00").build(), INR);
+        assertThat(f.amount()).isEqualByComparingTo("1250.00");
+        assertThat(f.date()).isEqualTo(LocalDate.of(2025, 9, 28));
     }
 }

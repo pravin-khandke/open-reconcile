@@ -27,7 +27,8 @@ import org.springframework.stereotype.Component;
  *       {@code Rs}, {@code Rs.}, {@code ₹}, or a trailing {@code /-}) is the courtesy box amount. A number
  *       without a marker counts only when it has two decimals ({@code 1,250.00}). A plain integer such as the
  *       check number is never an amount. Western and Indian digit grouping are both read through
- *       {@link NumberDateParsing#parseAmount}. Numbers on the MICR line are ignored. When marked numbers exist
+ *       {@link NumberDateParsing#parseAmount}. Numbers on the MICR line are ignored, and so is anything that
+ *       looks like a date (28.09.2025 is a date, not an amount). When marked numbers exist
  *       they win over unmarked ones. When two different values still compete, the one whose confidence is at
  *       least {@value #SIMILAR} higher is taken, otherwise the amount is not guessed: it is left out and
  *       flagged. Taking the largest number would be a guess, so size is never used as a tie break.
@@ -35,7 +36,9 @@ import org.springframework.stereotype.Component;
  *       {@code Sep 28, 2025} and numeric {@code dd/mm/yyyy} or {@code mm/dd/yyyy} (separators {@code /},
  *       {@code .} and {@code -}). When the first number is above 12 it is the day, when the second is above 12
  *       it is the month. Otherwise the day comes first for currency {@code INR} and the month first for every
- *       other currency. A two digit year means 20yy. A date that does not exist (31/02/2025, 13/13/2025) is
+ *       other currency. When both numbers are at most 12 and differ (05/06/2025) the order is only a
+ *       convention, so the date is kept but flagged with the warning "day and month order assumed". Equal
+ *       numbers (05/05/2025) are not ambiguous. A two digit year means 20yy. A date that does not exist (31/02/2025, 13/13/2025) is
  *       not tried the other way round, the date is left out and flagged. Two different valid dates are
  *       decided like two amounts.
  *   <li><b>Check number.</b> After {@code Check No}, {@code Cheque No}, {@code Chq No} or {@code Check #}, or
@@ -65,7 +68,7 @@ public class CheckExtractor {
 
     private static final Pattern AMOUNT = Pattern.compile(
             "(?<![\\w.,])((?:US\\$|USD|INR|Rs\\.?|₹|\\$)\\s*)?(\\d{1,3}(?:,\\d{2,3})+(?:\\.\\d{1,2})?|\\d+\\.\\d{1,2}|\\d+)"
-                    + "(\\s*/-)?(?![\\d])", Pattern.CASE_INSENSITIVE);
+                    + "(\\s*/-)?(?!\\d|\\.\\d)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ISO_DATE = Pattern.compile("(?<![\\d/.\\-])(\\d{4})-(\\d{1,2})-(\\d{1,2})(?![\\d])");
     private static final Pattern DAY_MONTH_NAME = Pattern.compile(
             "(?<![\\d])(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?([A-Za-z]{3,9})\\.?,?\\s+(\\d{4}|\\d{2})(?![\\d])");
@@ -91,7 +94,11 @@ public class CheckExtractor {
         for (int i = 0; i < names.length; i++) MONTHS.put(names[i], i + 1);
     }
 
-    private record Found<T>(T value, double confidence, boolean marked) {}
+    private record Found<T>(T value, double confidence, boolean marked, boolean assumed) {
+        Found(T value, double confidence, boolean marked) {
+            this(value, confidence, marked, false);
+        }
+    }
 
     private record MicrLine(String text, double confidence, List<TextLine> lines) {}
 
@@ -142,7 +149,9 @@ public class CheckExtractor {
 
         put(conf, low, "payer", payer == null ? null : payer.confidence(), threshold, false);
         put(conf, low, "amount", amount == null ? null : amount.confidence(), threshold, false);
-        put(conf, low, "date", date == null ? null : date.confidence(), threshold, false);
+        boolean dateAssumed = date != null && date.assumed();
+        if (dateAssumed) warnings.add("day and month order assumed");
+        put(conf, low, "date", date == null ? null : date.confidence(), threshold, dateAssumed);
         put(conf, low, "chequeNo", chequeNo == null ? null : chequeConf, threshold, chequeFlag);
         put(conf, low, "micr", micr == null ? null : micrLine.confidence(), threshold, micr != null && micr.flagged());
         return new CheckFields(payer == null ? null : payer.value(), amount == null ? null : amount.value(),
@@ -165,7 +174,7 @@ public class CheckExtractor {
         List<Found<BigDecimal>> found = new ArrayList<>();
         for (TextLine line : lines) {
             Offsets o = new Offsets(line);
-            Matcher m = AMOUNT.matcher(o.text);
+            Matcher m = AMOUNT.matcher(maskDates(o.text));
             while (m.find()) {
                 boolean marked = m.group(1) != null || m.group(3) != null;
                 String number = m.group(2);
@@ -186,6 +195,22 @@ public class CheckExtractor {
             if (!anyMarked || f.marked()) pool.add(f);
         }
         return pickDistinct(pool, v -> v.stripTrailingZeros().toPlainString(), "amounts", warnings);
+    }
+
+    /** Replaces every date looking span with spaces (same length), so 28.09.2025 is never read as 28.09. */
+    private static String maskDates(String text) {
+        char[] chars = text.toCharArray();
+        for (Pattern p : new Pattern[] {ISO_DATE, DAY_MONTH_NAME, MONTH_NAME_DAY, NUMERIC_DATE}) {
+            Matcher m = p.matcher(text);
+            while (m.find()) {
+                if (p == DAY_MONTH_NAME || p == MONTH_NAME_DAY) {
+                    Integer month = monthOf(m.group(p == DAY_MONTH_NAME ? 2 : 1));
+                    if (month == null) continue;
+                }
+                for (int i = m.start(); i < m.end(); i++) chars[i] = ' ';
+            }
+        }
+        return new String(chars);
     }
 
     /**
@@ -249,7 +274,9 @@ public class CheckExtractor {
                 int a = Integer.parseInt(m.group(1));
                 int b = Integer.parseInt(m.group(2));
                 boolean dayFirst = a > 12 || (b <= 12 && dayFirstDefault);
-                add(found, o, m, 0, dayFirst ? date(year(m.group(3)), b, a) : date(year(m.group(3)), a, b));
+                boolean assumed = a <= 12 && b <= 12 && a != b;   // both orders are real dates, the currency decides
+                LocalDate d = dayFirst ? date(year(m.group(3)), b, a) : date(year(m.group(3)), a, b);
+                if (d != null) found.add(new Found<>(d, o.confidence(m.start(), m.end()), false, assumed));
             }
         }
         return pickDistinct(found, d -> d, "dates", warnings);
