@@ -57,7 +57,6 @@ public final class CheckImages {
                 "For: Invoice 2210", "123456 400002012 000010"));
     }
 
-    /** The US check drawn in pale gray on a gray background: hard to read. */
     /** Blurs and speckles the courtesy amount box of the US check so the amount reads with low confidence. */
     public static BufferedImage lowConfidenceAmount(int blur, int speckles, long seed) {
         BufferedImage img = us();
@@ -81,6 +80,7 @@ public final class CheckImages {
         return img;
     }
 
+    /** The US check drawn in pale gray on a gray background (a binarizing step still reads it). */
     public static BufferedImage lowContrast() {
         BufferedImage img = us();
         Graphics2D g = img.createGraphics();
