@@ -55,41 +55,33 @@ public class Scorer {
     }
 
     public double score(Payment p, Invoice invoice, String customerName) {
+        return score(p, invoice, customerName, MatchText.referenceCandidates(p.getNarration()));
+    }
+
+    /** Same, with the narration references of the payment already extracted (see MatchText). */
+    double score(Payment p, Invoice invoice, String customerName, Set<String> refs) {
         double name = nameSimilarity(p.getPayer(), customerName);
         double amount = amountCloseness(p.getAmount(), invoice.getRemaining());
         String number = MatchText.key(invoice.getNumber());
-        double base = keyBase(p, number);
-        double nearKey = base > 0 ? 1.0 : nearKey(p, number);
+        double base = keyBase(p, number, refs);
+        double nearKey = base > 0 ? 1.0 : nearKey(refs, number);
         double fuzzy = Math.min(1.0, NAME_WEIGHT * name + AMOUNT_WEIGHT * amount + NEAR_KEY_WEIGHT * nearKey);
         double score = base > 0 ? base + (1.0 - base) * fuzzy : FUZZY_CAP * fuzzy;
         return Math.max(0.0, Math.min(1.0, score));
     }
 
-    /** The reasons that are decided by the payment and the invoice alone (the exact key hits). */
-    static List<MatchReason> keyReasons(Payment p, Invoice invoice) {
-        String number = MatchText.key(invoice.getNumber());
-        List<MatchReason> out = new ArrayList<>();
-        if (number.length() < MatchText.MIN_KEY_CHARS) return out;
-        if (number.equals(MatchText.key(p.getUtr()))) out.add(MatchReason.UTR);
-        if (number.equals(MatchText.key(p.getChequeNo()))) out.add(MatchReason.CHEQUE_NO);
-        if (MatchText.referenceCandidates(p.getNarration()).contains(number)) {
-            out.add(MatchReason.INVOICE_NO_IN_NARRATION);
-        }
-        return out;
-    }
-
-    private static double keyBase(Payment p, String number) {
+    private static double keyBase(Payment p, String number, Set<String> refs) {
         if (number.length() < MatchText.MIN_KEY_CHARS) return 0.0;
         if (number.equals(MatchText.key(p.getUtr())) || number.equals(MatchText.key(p.getChequeNo()))) {
             return UTR_CHEQUE_BASE;
         }
-        if (MatchText.referenceCandidates(p.getNarration()).contains(number)) return NARRATION_BASE;
+        if (refs.contains(number)) return NARRATION_BASE;
         return 0.0;
     }
 
-    private static double nearKey(Payment p, String number) {
+    private static double nearKey(Set<String> refs, String number) {
         if (number.length() < 4) return 0.0;
-        for (String c : MatchText.referenceCandidates(p.getNarration())) {
+        for (String c : refs) {
             if (Math.abs(c.length() - number.length()) <= 2
                     && MatchText.levenshtein(c, number) <= Math.min(2, number.length() / 3)) {
                 return 1.0;
