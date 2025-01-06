@@ -6,6 +6,7 @@ import com.openreconcile.domain.Payment;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -21,11 +22,19 @@ import org.springframework.stereotype.Component;
  * closeness of the payment to the invoice remaining, and nearKey is 1 when a narration word is within a
  * small edit distance of the invoice number.
  *
- * <p>With no exact key hit the score is {@code FUZZY_CAP * fuzzy}, so it never exceeds {@value #FUZZY_CAP}.
- * With an exact key hit the score is {@code base + (1 - base) * fuzzy}, where base is
- * {@value #UTR_CHEQUE_BASE} for a UTR or cheque number equal to the invoice number and
- * {@value #NARRATION_BASE} for the invoice number found in the narration. Both bases are above
- * {@code FUZZY_CAP}, so a key hit always wins over a fuzzy only candidate.
+ * <p>Tiers, highest first:
+ * <ul>
+ *   <li>UTR or cheque number equal to the invoice number: {@code UTR_CHEQUE_BASE + (1 - UTR_CHEQUE_BASE) * fuzzy},
+ *       at least {@value #UTR_CHEQUE_BASE}.</li>
+ *   <li>Invoice number found in the narration (4 or more characters with a digit): a narration alone proves
+ *       little, so it needs corroboration to reach the high confidence level. With
+ *       {@code c = max(name, amount)} and {@code lift = clamp((c - 0.5) / 0.5, 0, 1)} the score is
+ *       {@code NARRATION_BASE + (1 - NARRATION_BASE) * lift}. It is {@value #NARRATION_BASE} with no
+ *       corroboration and reaches 0.90 only when c is 0.8 or more.</li>
+ *   <li>No key hit: {@code FUZZY_CAP * fuzzy}, never above {@value #FUZZY_CAP}. A candidate found only by the
+ *       full text stage is capped at {@value #FULLTEXT_ONLY_CAP}.</li>
+ * </ul>
+ * Every key tier starts above {@code FUZZY_CAP}, so a key hit always beats a fuzzy only candidate.
  *
  * <p>Amount closeness with r = |payment - remaining| / remaining: 1.0 when equal, 1 - 5r up to r = 1%
  * (so 0.95 at 1%), then 0.95 / (1 + 10 (r - 0.01)), which decays towards 0 and is never negative.
@@ -36,9 +45,10 @@ public class Scorer {
     static final double NAME_WEIGHT = 0.55;
     static final double AMOUNT_WEIGHT = 0.45;
     static final double NEAR_KEY_WEIGHT = 0.15;
-    static final double FUZZY_CAP = 0.89;
+    static final double FUZZY_CAP = 0.70;
     static final double UTR_CHEQUE_BASE = 0.92;
-    static final double NARRATION_BASE = 0.90;
+    static final double NARRATION_BASE = 0.75;
+    static final double FULLTEXT_ONLY_CAP = 0.50;
     private static final BigDecimal ONE_PERCENT = new BigDecimal("0.01");
 
     private final CustomerRepository customers;
@@ -60,13 +70,28 @@ public class Scorer {
 
     /** Same, with the narration references of the payment already extracted (see MatchText). */
     double score(Payment p, Invoice invoice, String customerName, Set<String> refs) {
+        return score(p, invoice, customerName, refs, List.of());
+    }
+
+    /** Same, knowing which stages found the invoice: a full text only candidate is capped. */
+    double score(Payment p, Invoice invoice, String customerName, Set<String> refs,
+                 Collection<MatchReason> reasons) {
         double name = nameSimilarity(p.getPayer(), customerName);
         double amount = amountCloseness(p.getAmount(), invoice.getRemaining());
         String number = MatchText.key(invoice.getNumber());
         double base = keyBase(p, number, refs);
         double nearKey = base > 0 ? 1.0 : nearKey(refs, number);
         double fuzzy = Math.min(1.0, NAME_WEIGHT * name + AMOUNT_WEIGHT * amount + NEAR_KEY_WEIGHT * nearKey);
-        double score = base > 0 ? base + (1.0 - base) * fuzzy : FUZZY_CAP * fuzzy;
+        double score;
+        if (base == NARRATION_BASE) {
+            double lift = Math.max(0.0, Math.min(1.0, (Math.max(name, amount) - 0.5) / 0.5));
+            score = NARRATION_BASE + (1.0 - NARRATION_BASE) * lift;
+        } else if (base > 0) {
+            score = base + (1.0 - base) * fuzzy;
+        } else {
+            score = FUZZY_CAP * fuzzy;
+            if (reasons.size() == 1 && reasons.contains(MatchReason.FULLTEXT)) score = Math.min(score, FULLTEXT_ONLY_CAP);
+        }
         return Math.max(0.0, Math.min(1.0, score));
     }
 

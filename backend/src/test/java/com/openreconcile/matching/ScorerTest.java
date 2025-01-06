@@ -90,4 +90,45 @@ class ScorerTest {
         q.setUtr("A-1");
         assertThat(scorer.score(q, inv("A1", "1"), "x")).isBetween(0.0, 1.0);
     }
+
+    @Test
+    void narration_hit_needs_corroboration_to_reach_high_confidence() {
+        Payment n = pay("Zed Quux", "9999");
+        n.setNarration("pay INV-2024-001 thanks");
+        Invoice i = inv("INV-2024-001", "100");
+        double uncorroborated = scorer.score(n, i, "Acme Traders");
+        assertThat(uncorroborated).isLessThan(0.90).isGreaterThan(Scorer.FUZZY_CAP);
+
+        Payment byName = pay("Acme Traders", "9999");
+        byName.setNarration("pay INV-2024-001 thanks");
+        assertThat(scorer.score(byName, i, "Acme Traders")).isGreaterThanOrEqualTo(0.90);
+
+        Payment byAmount = pay("Zed Quux", "100");
+        byAmount.setNarration("pay INV-2024-001 thanks");
+        assertThat(scorer.score(byAmount, i, "Acme Traders")).isGreaterThanOrEqualTo(0.90);
+    }
+
+    @Test
+    void short_or_digitless_narration_words_are_not_keys() {
+        Payment p = pay("Acme", "100");
+        p.setNarration("paid 100 and 2024 and abcd");
+        assertThat(MatchText.referenceCandidates(p.getNarration())).doesNotContain("100", "abcd");
+        // joined runs of words need 6 characters or more
+        assertThat(MatchText.referenceCandidates("inv 12")).doesNotContain("inv12");
+        assertThat(MatchText.referenceCandidates("inv 1234")).contains("inv1234");
+    }
+
+    @Test
+    void fulltext_only_candidates_are_capped() {
+        Payment p = pay("Acme", "100");
+        Invoice i = inv("A-1", "100");
+        double plain = scorer.score(p, i, "Acme");
+        double capped = scorer.score(p, i, "Acme", MatchText.referenceCandidates(null),
+                java.util.List.of(MatchReason.FULLTEXT));
+        assertThat(plain).isGreaterThan(Scorer.FULLTEXT_ONLY_CAP);
+        assertThat(capped).isEqualTo(Scorer.FULLTEXT_ONLY_CAP);
+        double mixed = scorer.score(p, i, "Acme", MatchText.referenceCandidates(null),
+                java.util.List.of(MatchReason.FULLTEXT, MatchReason.TRIGRAM_NAME));
+        assertThat(mixed).isEqualTo(plain);
+    }
 }
