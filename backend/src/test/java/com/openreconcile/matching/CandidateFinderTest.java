@@ -228,4 +228,72 @@ class CandidateFinderTest extends MatchingTestBase {
         assertThat((System.nanoTime() - t0) / 1_000_000).isLessThan(2000);
         assertThat(ids(out)).containsExactly(id);
     }
+
+    private void paidBefore(long customerId, String narration, int daysAgo) {
+        long old = invoice(customerId, "OLD-" + System.nanoTime(), "10", "USD",
+                PAY_DATE.minusDays(200), PAY_DATE.minusDays(180), "0");
+        long pid = jdbc.queryForObject(
+                "INSERT INTO payment(source, amount, currency, date, narration, status)"
+                        + " VALUES ('STATEMENT', 10, 'USD', ?, ?, 'APPROVED') RETURNING id", Long.class,
+                PAY_DATE.minusDays(daysAgo), narration);
+        jdbc.update("INSERT INTO allocation(payment_id, invoice_id, amount, status) VALUES (?, ?, 10, 'APPROVED')",
+                pid, old);
+    }
+
+    @Test
+    void three_digit_token_does_not_key_match_invoice_number() {
+        long c = customer("Acme Traders");
+        invoice(c, "100", "100", "USD");
+        assertThat(finder.invoicesFor(payment("100", "USD", null, "paid 100 today"))).isEmpty();
+    }
+
+    @Test
+    void generic_narration_yields_no_fulltext_candidates() {
+        long c = customer("Quarterly Supplies");
+        invoice(c, "INV-3001", "100", "USD");
+        paidBefore(c, "NEFT payment transfer ref 12", 40);
+        assertThat(CandidateFinder.fulltextTerms("NEFT Payment TRANSFER ref 12 IMPS upi cheque invoice inv 123")).isEmpty();
+        assertThat(finder.invoicesFor(payment("100", "USD", null, "NEFT payment transfer ref 12"))).isEmpty();
+        assertThat(CandidateFinder.fulltextTerms("ramesh 1234 retainer")).isEqualTo("ramesh 1234 retainer");
+    }
+
+    @Test
+    void fulltext_stage_is_skipped_when_too_many_customers_match() {
+        for (int i = 0; i < CandidateFinder.MAX_FULLTEXT_CUSTOMERS + 1; i++) {
+            long c = customer("Supplier Number " + i + "x");
+            invoice(c, "INV-" + (4000 + i), "100", "USD");
+            paidBefore(c, "ramesh enterprises monthly retainer", 40 + i);
+        }
+        assertThat(finder.invoicesFor(payment("100", "USD", "unknown", "ramesh enterprises monthly retainer")))
+                .isEmpty();
+    }
+
+    @Test
+    void fulltext_runs_when_customers_are_within_the_limit_and_score_is_capped() {
+        for (int i = 0; i < CandidateFinder.MAX_FULLTEXT_CUSTOMERS; i++) {
+            long c = customer("Supplier Number " + i + "x");
+            invoice(c, "INV-" + (4000 + i), "100", "USD");
+            paidBefore(c, "ramesh enterprises monthly retainer", 40 + i);
+        }
+        List<ScoredInvoice> out = finder.invoicesFor(payment("100", "USD", "unknown", "ramesh enterprises monthly retainer"));
+        assertThat(out).hasSize(CandidateFinder.MAX_FULLTEXT_CUSTOMERS);
+        assertThat(out).allSatisfy(s -> {
+            assertThat(s.reasons()).containsExactly(MatchReason.FULLTEXT);
+            assertThat(s.score()).isLessThanOrEqualTo(Scorer.FULLTEXT_ONLY_CAP);
+        });
+    }
+
+    @Test
+    void customer_filter_applies_to_narration_key_stage_but_not_to_utr() {
+        long a = customer("Acme Traders");
+        long b = customer("Other Co");
+        long ia = invoice(a, "INV-2001", "100", "USD");
+        long ib = invoice(b, "INV-2002", "100", "USD");
+        Payment p = payment("100", "USD", null, "INV-2001 INV-2002");
+        assertThat(ids(finder.invoicesFor(p))).containsExactlyInAnyOrder(ia, ib);
+        assertThat(ids(finder.invoicesFor(p, a))).containsExactly(ia);
+        Payment u = payment("100", "USD", null, null);
+        u.setUtr("INV2002");
+        assertThat(ids(finder.invoicesFor(u, a))).containsExactly(ib);
+    }
 }

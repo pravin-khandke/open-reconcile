@@ -61,7 +61,18 @@ public class CandidateFinder {
     private static final String LIMIT = " LIMIT " + STAGE_LIMIT;
     private static final String NEAREST = " ORDER BY abs(i.due_date - ?::date), i.id" + LIMIT;
 
-    static final String KEY_SQL = FROM + " WHERE " + NORM + " = ANY(?) AND " + OPEN + " ORDER BY i.id" + LIMIT;
+    /**
+     * UTR, cheque and narration key lookup. With a customer id (narration stage only, see
+     * {@link #find}) the lookup is restricted to that customer.
+     */
+    static String keySql(boolean customerFilter) {
+        return FROM + " WHERE " + NORM + " = ANY(?) AND " + OPEN + (customerFilter ? CUSTOMER : "")
+                + " ORDER BY i.id" + LIMIT;
+    }
+
+    private static String fuzzySql(String base, boolean customerFilter) {
+        return base + WINDOW + (customerFilter ? CUSTOMER : "") + NEAREST;
+    }
 
     /**
      * Customers whose name resembles the payer. {@code %} uses the index idx_customer_name_trgm. Its
@@ -73,24 +84,44 @@ public class CandidateFinder {
     static final String TRIGRAM_SQL = "SELECT i.id, c.name FROM invoice i JOIN (" + CUSTOMER_TRIGRAM_SQL
             + ") c ON c.id = i.customer_id WHERE " + OPEN;
 
-    static final String LEVENSHTEIN_SQL = FROM + " JOIN unnest(?::text[]) AS t(tok)"
-            + " ON length(" + NORM + ") BETWEEN length(t.tok) - 2 AND length(t.tok) + 2"
+    /**
+     * The CASE makes the order of evaluation certain: levenshtein() fails on values over 255 characters,
+     * so it runs only when the normalised number is 64 characters or less and within 2 of the token length.
+     */
+    private static final String LEVENSHTEIN_BASE = FROM + " JOIN unnest(?::text[]) AS t(tok) ON"
+            + " CASE WHEN length(" + NORM + ") <= 64"
+            + " AND length(" + NORM + ") BETWEEN length(t.tok) - 2 AND length(t.tok) + 2"
             + " AND " + NORM + " <> t.tok"
-            + " AND levenshtein(" + NORM + ", t.tok) <= least(2, length(t.tok) / 3)"
+            + " THEN levenshtein(" + NORM + ", t.tok) <= least(2, length(t.tok) / 3) ELSE false END"
             + " WHERE " + OPEN;
+
+    /** Full statement, parameters: token array, currency, window x4, [customer], date for ordering. */
+    static String levenshteinSql(boolean customerFilter) {
+        return fuzzySql(LEVENSHTEIN_BASE, customerFilter);
+    }
 
     /**
      * Narration text exists only on payments (the invoice table has no text column), so this stage
-     * learns from history. It finds earlier, human approved payments whose narration contains all the
-     * terms of this one, takes the customers they were allocated to, and proposes those customers'
-     * open invoices. The tsvector expression is exactly the one of idx_payment_narration_fts.
+     * learns from history. It finds the latest {@value #FULLTEXT_PAST_PAYMENTS} human approved payments
+     * whose narration contains all the terms of this one, and takes the customers they were allocated to.
+     * More than {@value #MAX_FULLTEXT_CUSTOMERS} customers means the narration is not distinctive, and the
+     * stage is skipped. The tsvector expression is exactly the one of idx_payment_narration_fts.
      */
+    static final int FULLTEXT_PAST_PAYMENTS = 50;
+    static final int MAX_FULLTEXT_CUSTOMERS = 5;
     static final String PAST_PAYMENTS_SQL = "SELECT id FROM payment"
             + " WHERE to_tsvector('simple', coalesce(narration,'')) @@ plainto_tsquery('simple', ?)"
-            + " AND id <> ? AND status IN ('APPROVED','EXPORTED')";
-    static final String FULLTEXT_SQL = FROM + " WHERE i.customer_id IN ("
-            + "SELECT inv.customer_id FROM allocation a JOIN invoice inv ON inv.id = a.invoice_id"
-            + " WHERE a.payment_id IN (" + PAST_PAYMENTS_SQL + ")) AND " + OPEN;
+            + " AND id <> ? AND status IN ('APPROVED','EXPORTED')"
+            + " ORDER BY date DESC, id DESC LIMIT " + FULLTEXT_PAST_PAYMENTS;
+    static final String FULLTEXT_CUSTOMERS_SQL = "SELECT DISTINCT inv.customer_id FROM allocation a"
+            + " JOIN invoice inv ON inv.id = a.invoice_id WHERE a.payment_id IN (" + PAST_PAYMENTS_SQL + ")"
+            + " LIMIT " + (MAX_FULLTEXT_CUSTOMERS + 1);
+    private static final String FULLTEXT_BASE = FROM + " WHERE i.customer_id = ANY(?) AND " + OPEN;
+
+    /** Words too common in bank narrations to say anything about the customer. */
+    private static final Set<String> STOP_WORDS = Set.of(
+            "neft", "imps", "rtgs", "upi", "payment", "transfer", "ach", "wire", "check", "cheque", "invoice",
+            "inv", "ref", "credit", "debit", "bank");
 
     private static final Pattern WORDS = Pattern.compile("[^\\p{L}\\p{N}]+");
 
@@ -124,15 +155,19 @@ public class CandidateFinder {
 
         String utr = MatchText.key(p.getUtr());
         if (utr.length() >= MatchText.MIN_KEY_CHARS) {
-            collect(hits, MatchReason.UTR, KEY_SQL, array(List.of(utr)), currency);
+            collect(hits, MatchReason.UTR, keySql(false), array(List.of(utr)), currency);
         }
         String cheque = MatchText.key(p.getChequeNo());
         if (cheque.length() >= MatchText.MIN_KEY_CHARS) {
-            collect(hits, MatchReason.CHEQUE_NO, KEY_SQL, array(List.of(cheque)), currency);
+            collect(hits, MatchReason.CHEQUE_NO, keySql(false), array(List.of(cheque)), currency);
         }
         Set<String> refs = MatchText.referenceCandidates(p.getNarration());
         if (!refs.isEmpty()) {
-            collect(hits, MatchReason.INVOICE_NO_IN_NARRATION, KEY_SQL, array(refs), currency);
+            if (customerId == null) {
+                collect(hits, MatchReason.INVOICE_NO_IN_NARRATION, keySql(false), array(refs), currency);
+            } else {
+                collect(hits, MatchReason.INVOICE_NO_IN_NARRATION, keySql(true), array(refs), currency, customerId);
+            }
         }
 
         int days = settings.getInt(SettingKey.DATE_WINDOW_DAYS);
@@ -146,18 +181,17 @@ public class CandidateFinder {
         }
         List<String> tokens = levenshteinTokens(refs);
         if (!tokens.isEmpty()) {
-            fuzzy(hits, MatchReason.LEVENSHTEIN_INVOICE_NO, LEVENSHTEIN_SQL, array(tokens), currency, from, to,
-                    customerId);
+            fuzzy(hits, MatchReason.LEVENSHTEIN_INVOICE_NO, LEVENSHTEIN_BASE, array(tokens), currency,
+                    from, to, customerId);
         }
         String terms = fulltextTerms(p.getNarration());
         if (!terms.isEmpty()) {
-            // The parameters before the currency are the tsquery text and the payment id to exclude.
             long self = p.getId() == null ? -1L : p.getId();
-            String sql = FULLTEXT_SQL + WINDOW + (customerId == null ? "" : CUSTOMER) + NEAREST;
-            List<Object> args = new ArrayList<>(List.of(terms, self, currency, from, to, from, to));
-            if (customerId != null) args.add(customerId);
-            args.add(p.getDate());
-            collect(hits, MatchReason.FULLTEXT, sql, args.toArray());
+            List<Long> matched = jdbc.queryForList(FULLTEXT_CUSTOMERS_SQL, Long.class, terms, self);
+            if (!matched.isEmpty() && matched.size() <= MAX_FULLTEXT_CUSTOMERS) {
+                fuzzy(hits, MatchReason.FULLTEXT, FULLTEXT_BASE, matched.toArray(new Long[0]), currency, from, to,
+                        customerId);
+            }
         }
         return rank(p, hits, refs);
     }
@@ -170,7 +204,7 @@ public class CandidateFinder {
         for (Map.Entry<Long, Hit> e : hits.entrySet()) {
             Invoice inv = byId.get(e.getKey());
             if (inv == null) continue;
-            out.add(new ScoredInvoice(inv, scorer.score(p, inv, e.getValue().customerName, refs),
+            out.add(new ScoredInvoice(inv, scorer.score(p, inv, e.getValue().customerName, refs, e.getValue().reasons),
                     List.copyOf(e.getValue().reasons)));
         }
         out.sort(Comparator.comparingDouble(ScoredInvoice::score).reversed()
@@ -181,7 +215,7 @@ public class CandidateFinder {
     /** Runs a stage whose SQL is {@code base + WINDOW [+ CUSTOMER] + NEAREST}. {@code lead} is its first parameter. */
     private void fuzzy(Map<Long, Hit> hits, MatchReason reason, String base, Object lead, String currency,
                        LocalDate from, LocalDate to, Long customerId) {
-        String sql = base + WINDOW + (customerId == null ? "" : CUSTOMER) + NEAREST;
+        String sql = fuzzySql(base, customerId != null);
         List<Object> args = new ArrayList<>(List.of(lead, currency, from, to, from, to));
         if (customerId != null) args.add(customerId);
         args.add(to.minusDays((to.toEpochDay() - from.toEpochDay()) / 2));
@@ -201,6 +235,7 @@ public class CandidateFinder {
         for (int i = 0; i < args.length; i++) {
             Object a = args[i];
             if (a instanceof String[] arr) ps.setArray(i + 1, ps.getConnection().createArrayOf("text", arr));
+            else if (a instanceof Long[] a2) ps.setArray(i + 1, ps.getConnection().createArrayOf("bigint", a2));
             else ps.setObject(i + 1, a);
         }
     }
@@ -221,11 +256,15 @@ public class CandidateFinder {
         return out;
     }
 
-    /** The first few distinct words (3+ characters, not only digits) of the narration, space separated. */
+    /**
+     * The first few distinct words of the narration that say something: 3 or more characters, not on the
+     * stop list, and not digits only unless they are 4 digits or more. Space separated.
+     */
     static String fulltextTerms(String narration) {
         Set<String> terms = new LinkedHashSet<>();
         for (String w : WORDS.split(MatchText.clip(narration).toLowerCase(Locale.ROOT))) {
-            if (w.length() >= 3 && !w.chars().allMatch(Character::isDigit)) {
+            boolean digits = !w.isEmpty() && w.chars().allMatch(Character::isDigit);
+            if (w.length() >= 3 && !STOP_WORDS.contains(w) && !(digits && w.length() < 4)) {
                 terms.add(w);
                 if (terms.size() == MAX_FULLTEXT_TERMS) break;
             }
