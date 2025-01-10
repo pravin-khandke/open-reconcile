@@ -14,7 +14,11 @@ final class MatchText {
     static final int MAX_TEXT_CHARS = 2000;
     /** Whitespace separated words of a narration that are considered as invoice number candidates. */
     static final int MAX_WORDS = 60;
+    /** UTR and cheque numbers: 3 characters or more. */
     static final int MIN_KEY_CHARS = 3;
+    /** Narration words taken as invoice numbers: 4 characters or more, with a digit. Joined runs need 6. */
+    static final int MIN_REFERENCE_CHARS = 4;
+    static final int MIN_JOINED_REFERENCE_CHARS = 6;
 
     private static final Pattern NON_KEY = Pattern.compile("[^a-z0-9]");
     private static final Pattern NON_NAME = Pattern.compile("[^\\p{L}\\p{N}\\p{M}]+");
@@ -63,19 +67,19 @@ final class MatchText {
         Set<String> out = new LinkedHashSet<>();
         String[] words = WORD_SPLIT.split(clip(narration));
         int n = Math.min(words.length, MAX_WORDS);
-        for (int i = 0; i < n; i++) add(out, key(words[i]));
+        for (int i = 0; i < n; i++) add(out, key(words[i]), MIN_REFERENCE_CHARS);
         for (int len = 2; len <= 3; len++) {
             for (int i = 0; i + len <= n; i++) {
                 StringBuilder sb = new StringBuilder();
                 for (int j = i; j < i + len; j++) sb.append(key(words[j]));
-                add(out, sb.toString());
+                add(out, sb.toString(), MIN_JOINED_REFERENCE_CHARS);
             }
         }
         return out;
     }
 
-    private static void add(Set<String> out, String k) {
-        if (k.length() >= MIN_KEY_CHARS && k.length() <= 64) out.add(k);
+    private static void add(Set<String> out, String k, int minChars) {
+        if (k.length() >= minChars && k.length() <= 64 && k.chars().anyMatch(Character::isDigit)) out.add(k);
     }
 
     static int levenshtein(String a, String b) {
