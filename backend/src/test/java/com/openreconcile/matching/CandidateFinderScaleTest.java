@@ -85,15 +85,15 @@ class CandidateFinderScaleTest extends MatchingTestBase {
         String trigram = plan(CandidateFinder.CUSTOMER_TRIGRAM_SQL, "acme traders");
         assertThat(trigram).contains("idx_customer_name_trgm").doesNotContain("Seq Scan on customer");
 
-        String key = plan(CandidateFinder.KEY_SQL, new String[] {"inv777777", "abc"}, "USD");
+        String key = plan(CandidateFinder.keySql(false), new String[] {"inv777777", "abc"}, "USD");
         assertThat(key).contains("idx_invoice_number_norm").doesNotContain("Seq Scan on invoice");
 
-        String lev = plan(CandidateFinder.LEVENSHTEIN_SQL + " AND (i.due_date BETWEEN ? AND ?"
-                + " OR i.issue_date BETWEEN ? AND ?) LIMIT 200", new String[] {"inv77777"}, "USD", from, to, from, to);
+        String lev = plan(CandidateFinder.levenshteinSql(false), new String[] {"inv77777"}, "USD", from, to, from, to,
+                PAY_DATE);
         assertThat(lev).contains("idx_invoice_open_due").contains("idx_invoice_open_issue")
                 .doesNotContain("Seq Scan on invoice");
 
-        String fts = plan(CandidateFinder.PAST_PAYMENTS_SQL, "retainer", -1L);
+        String fts = plan(CandidateFinder.FULLTEXT_CUSTOMERS_SQL, "retainer", -1L);
         assertThat(fts).contains("idx_payment_narration_fts").doesNotContain("Seq Scan on payment");
     }
 
@@ -101,7 +101,7 @@ class CandidateFinderScaleTest extends MatchingTestBase {
     void invoicesFor_stays_fast_with_20000_invoices() throws Exception {
         load();
         List<Long> millis = new ArrayList<>();
-        for (int run = 0; run < 12; run++) {
+        for (int run = 0; run < 20; run++) {
             Payment p = payment("250", "USD", "ACME TRADERS PRIVATE LIMITED",
                     "NEFT acme traders INV-77777 and INV-1005O1 settlement " + run);
             p.setUtr("UTR" + run);
@@ -114,6 +114,8 @@ class CandidateFinderScaleTest extends MatchingTestBase {
         long worst = millis.stream().mapToLong(Long::longValue).max().orElseThrow();
         Files.writeString(Path.of("target", "matching-perf.txt"),
                 "invoicesFor over " + ROWS + " invoices, ms per call: " + millis + "\n");
+        long median = millis.stream().sorted().toList().get(millis.size() / 2);
+        assertThat(median).as("median of %s ms", millis).isLessThan(500);
         assertThat(worst).as("slowest of %s ms", millis).isLessThan(2000);
     }
 }
