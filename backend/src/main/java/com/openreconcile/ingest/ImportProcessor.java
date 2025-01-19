@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -39,15 +40,18 @@ public class ImportProcessor {
     private final ImportPersister persister;
     private final SettingsService settings;
     private final TransactionTemplate tx;
+    private final ApplicationEventPublisher events;
 
     public ImportProcessor(ImportFileRepository files, UploadStore store, ParserRegistry registry,
-                           ImportPersister persister, SettingsService settings, TransactionTemplate tx) {
+                           ImportPersister persister, SettingsService settings, TransactionTemplate tx,
+                           ApplicationEventPublisher events) {
         this.files = files;
         this.store = store;
         this.registry = registry;
         this.persister = persister;
         this.settings = settings;
         this.tx = tx;
+        this.events = events;
     }
 
     /** Never throws for a bad file: the result row carries the status. */
@@ -78,7 +82,7 @@ public class ImportProcessor {
             ParseResult result = plugin.parse(new ByteArrayInputStream(content), new ParseContext(options));
 
             final String kind = pluginId;
-            return tx.execute(s -> {
+            ImportFile done = tx.execute(s -> {
                 ImportPersister.Outcome out = persister.persist(id, result, currency);
                 ImportFile row = files.findById(id).orElseThrow();
                 row.setKind(kind);
@@ -89,6 +93,9 @@ public class ImportProcessor {
                 row.setFinishedAt(Instant.now());
                 return files.save(row);
             });
+            // The transaction above has committed: the payments are visible to whoever listens.
+            publishCompleted(id);
+            return done;
         } catch (ParseException e) {
             String where = e.getRow() > 0 ? "row " + e.getRow() + ": " : "";
             return fail(id, pluginId, where + e.getMessage());
@@ -97,6 +104,14 @@ public class ImportProcessor {
         } catch (Exception e) {
             log.error("Import {} failed unexpectedly", id, e);
             return fail(id, pluginId, "unexpected error: " + e);
+        }
+    }
+
+    private void publishCompleted(long id) {
+        try {
+            events.publishEvent(new ImportCompleted(id));
+        } catch (RuntimeException e) {
+            log.error("Listener for the completed import {} failed: {}", id, e.toString());
         }
     }
 
