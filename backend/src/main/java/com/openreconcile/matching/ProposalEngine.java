@@ -29,8 +29,9 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>Balanced proposals (EXACT with one invoice, SPLIT with several invoices of one customer that add up
  *       within AMOUNT_TOLERANCE). The one with the highest confidence wins, a single invoice on a tie.</li>
  *   <li>Otherwise the best scored candidate alone: OVERPAYMENT or UNDERPAYMENT.</li>
- *   <li>For an UNDERPAYMENT, a set of 2..MAX_SPLIT_INVOICES payments that together equal the invoice
- *       remaining beats it (MULTI_PAYMENT). Only payments that are NEW qualify, so a payment already in a
+ *   <li>For an invoice that is larger than this payment (one of the first {@value #MAX_ANCHORS} candidates), a
+ *       set of 2..MAX_SPLIT_INVOICES payments that together equal the invoice remaining beats the single
+ *       OVERPAYMENT or UNDERPAYMENT (MULTI_PAYMENT). Only payments that are NEW qualify, so a payment already in a
  *       proposal is never reused. They must have the same currency and lie within DATE_WINDOW_DAYS of this
  *       payment. When both payers are known they must be the same name (similarity 0.85 or more).</li>
  * </ol>
@@ -101,7 +102,7 @@ public class ProposalEngine {
         }
 
         MatchProposal top = single(p, candidates.get(0), tol);
-        if (top.matchCase() == MatchCase.UNDERPAYMENT && maxSplit >= 2) {
+        if (maxSplit >= 2) {
             Optional<MatchProposal> multi = multiPayment(p, candidates, maxSplit, tol, deadline);
             if (multi.isPresent()) return multi;
         }
