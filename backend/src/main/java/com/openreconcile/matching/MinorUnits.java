@@ -15,7 +15,7 @@ public final class MinorUnits {
 
     /** Exact conversion. Throws ArithmeticException for more than 4 decimals or a value that overflows a long. */
     public static long toUnits(BigDecimal amount) {
-        return amount.setScale(SCALE, RoundingMode.UNNECESSARY).longValueExact();
+        return amount.setScale(SCALE, RoundingMode.UNNECESSARY).unscaledValue().longValueExact();
     }
 
     public static BigDecimal fromUnits(long units) {
@@ -24,6 +24,6 @@ public final class MinorUnits {
 
     /** A tolerance is rounded down, so a value finer than 0.0001 can never make matching looser. */
     public static long toleranceUnits(BigDecimal tolerance) {
-        return tolerance.setScale(SCALE, RoundingMode.DOWN).longValueExact();
+        return tolerance.setScale(SCALE, RoundingMode.DOWN).unscaledValue().longValueExact();
     }
 }
