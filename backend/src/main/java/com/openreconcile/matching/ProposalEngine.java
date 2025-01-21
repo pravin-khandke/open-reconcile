@@ -104,7 +104,8 @@ public class ProposalEngine {
         MatchProposal top = single(p, candidates.get(0), tol);
         if (maxSplit >= 2) {
             Optional<MatchProposal> multi = multiPayment(p, candidates, maxSplit, tol, deadline);
-            if (multi.isPresent()) return multi;
+            // A multi payment must be stronger than the single proposal, or the single one stays.
+            if (multi.isPresent() && multi.get().confidence() > top.confidence()) return multi;
         }
         return Optional.of(top);
     }
@@ -179,13 +180,27 @@ public class ProposalEngine {
             Duration left = Duration.ofNanos(Math.max(0L, deadline - System.nanoTime()));
             List<int[]> found = CombinationFinder.subsets(units, need, tol, 1, Math.min(maxPayments - 1, units.length),
                     left, System::nanoTime);
-            if (found.isEmpty()) continue;
+            int[] pick = null;
+            for (int[] combo : found) {
+                boolean free = true;
+                for (int idx : combo) {
+                    if (hasBetterMatchOfItsOwn(partners.get(idx), partnerScores.get(idx), tol)) {
+                        free = false;
+                        break;
+                    }
+                }
+                if (free) {
+                    pick = combo;
+                    break;
+                }
+            }
+            if (pick == null) continue;
             List<Payment> set = new ArrayList<>();
             List<Double> scores = new ArrayList<>();
             set.add(p);
             scores.add(anchor.score());
             long sum = amount;
-            for (int idx : found.get(0)) {
+            for (int idx : pick) {
                 set.add(partners.get(idx));
                 scores.add(partnerScores.get(idx));
                 sum += units[idx];
@@ -194,6 +209,22 @@ public class ProposalEngine {
             if (best == null || m.confidence() > best.confidence()) best = m;
         }
         return Optional.ofNullable(best);
+    }
+
+    /**
+     * True when the partner payment has a candidate of its own that is an exact amount match or a UTR or
+     * cheque hit and scores higher than the partner does against the anchor invoice. Such a payment belongs
+     * to that match and is not taken for a MULTI_PAYMENT set.
+     */
+    private boolean hasBetterMatchOfItsOwn(Payment partner, double scoreAgainstAnchor, long tol) {
+        long amount = MinorUnits.toUnits(partner.getAmount());
+        for (ScoredInvoice s : finder.invoicesFor(partner)) {
+            if (s.score() <= scoreAgainstAnchor) return false;   // best first: nothing better follows
+            boolean exact = Math.abs(amount - MinorUnits.toUnits(s.invoice().getRemaining())) <= tol;
+            boolean key = s.reasons().contains(MatchReason.UTR) || s.reasons().contains(MatchReason.CHEQUE_NO);
+            if (exact || key) return true;
+        }
+        return false;
     }
 
     private static boolean samePayer(Payment a, Payment b) {

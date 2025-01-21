@@ -220,4 +220,56 @@ class ProposalEngineTest extends MatchingTestBase {
         assertThat(m.difference()).isEqualByComparingTo("0");
         assertThat(List.of(m.allocations().size())).containsExactly(3);
     }
+
+    @Test
+    void a_utr_backed_underpayment_survives_a_weaker_multi_payment() {
+        long c = customer(CUSTOMER);
+        invoice(c, "INV-1001", "1000.00", "INR");
+        Payment a = payment("400.00", "INR", PAYER, "NEFT");
+        a.setUtr("INV-1001");
+        a = payments.save(a);
+        pay("600.00");
+        MatchProposal m = engine.propose(a, BUDGET).orElseThrow();
+        assertThat(m.matchCase()).isEqualTo(MatchCase.UNDERPAYMENT);
+        assertThat(m.paymentIds()).containsExactly(a.getId());
+        assertThat(m.confidence()).isGreaterThanOrEqualTo(0.75);
+    }
+
+    @Test
+    void a_partner_with_its_own_key_backed_exact_match_is_not_taken() {
+        long c = customer(CUSTOMER);
+        long other = customer("Zenith Works Corp");
+        invoice(c, "INV-1001", "1000.00", "INR");
+        invoice(other, "INV-2002", "600.00", "INR");
+        Payment a = pay("400.00");
+        Payment b = payment("600.00", "INR", PAYER, "NEFT");
+        b.setUtr("INV-2002");
+        b = payments.save(b);
+        MatchProposal m = engine.propose(a, BUDGET).orElseThrow();
+        assertThat(m.paymentIds()).doesNotContain(b.getId());
+        assertThat(m.matchCase()).isNotEqualTo(MatchCase.MULTI_PAYMENT);
+    }
+
+    @Test
+    void a_partner_with_its_own_exact_amount_match_is_not_taken() {
+        long c = customer(CUSTOMER);
+        long other = customer(PAYER + " Exports Division");
+        invoice(c, "INV-1001", "1000.00", "INR");
+        invoice(other, "INV-3003", "600.00", "INR");
+        Payment a = pay("400.00");
+        Payment b = pay("600.00");
+        MatchProposal m = engine.propose(a, BUDGET).orElseThrow();
+        assertThat(m.paymentIds()).doesNotContain(b.getId());
+    }
+
+    @Test
+    void a_genuinely_better_multi_payment_still_wins() {
+        long c = customer(CUSTOMER);
+        invoice(c, "INV-1001", "1000.00", "INR");
+        Payment a = pay("400.00");
+        Payment b = pay("600.00");
+        MatchProposal m = engine.propose(a, BUDGET).orElseThrow();
+        assertThat(m.matchCase()).isEqualTo(MatchCase.MULTI_PAYMENT);
+        assertThat(m.paymentIds()).containsExactly(a.getId(), b.getId());
+    }
 }
