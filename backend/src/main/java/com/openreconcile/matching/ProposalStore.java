@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -43,6 +44,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       its payments are still PROPOSED. Its payments go back to NEW so the job proposes them again. New
  *       invoices that arrive later do not make an existing proposal stale.</li>
  * </ul>
+ *
+ * <p><b>Contract for confirming (Task 12).</b> Approving a payment must, in one transaction, lock the
+ * payment rows ({@code SELECT ... FOR UPDATE}), check they are still PROPOSED, set the payment status and flip
+ * the status of the allocations of the proposal away from PROPOSED. The refresh locks the same rows and
+ * refuses to delete a proposal whose payments are not all PROPOSED or any of whose allocations left PROPOSED.
+ * Since V13 the allocation foreign key is ON DELETE RESTRICT, so a proposal with confirmed allocations cannot
+ * be deleted by mistake either.
  */
 @Component
 public class ProposalStore {
@@ -124,7 +132,7 @@ public class ProposalStore {
             for (Long id : chunk) {
                 if (stored.get(id) != null && stored.get(id).equals(now.get(id))) continue;
                 try {
-                    Boolean done = tx.execute(s -> revert(id));
+                    Boolean done = tx.execute(s -> revert(id, s));
                     if (Boolean.TRUE.equals(done)) removed++;
                 } catch (RuntimeException e) {
                     log.error("could not refresh proposal {}", id, e);
@@ -134,12 +142,32 @@ public class ProposalStore {
         return removed;
     }
 
-    private boolean revert(long proposalId) {
+    /**
+     * Removes one stale proposal and returns its payments to NEW. It locks the payment rows first and does
+     * nothing (and says so in the log) unless every payment is still PROPOSED. The proposal is deleted only
+     * when no allocation of it has left PROPOSED and it is not edited. Otherwise the transaction is rolled
+     * back, so nothing a reviewer confirmed can be lost.
+     */
+    boolean revert(long proposalId, TransactionStatus txStatus) {
         List<Long> paymentIds = jdbc.queryForList("SELECT payment_id FROM proposal_payment WHERE proposal_id = ?", Long.class, proposalId);
+        List<String> statuses = jdbc.query(con -> {
+            PreparedStatement ps = con.prepareStatement("SELECT status FROM payment WHERE id = ANY(?) FOR UPDATE");
+            ps.setArray(1, con.createArrayOf("bigint", paymentIds.toArray(new Long[0])));
+            return ps;
+        }, (rs, n) -> rs.getString(1));
+        if (statuses.size() != paymentIds.size() || !statuses.stream().allMatch(PROPOSED::equals)) {
+            log.warn("proposal {} not refreshed: payments {} are no longer all PROPOSED ({})", proposalId, paymentIds, statuses);
+            return false;
+        }
         List<Long> invoiceIds = jdbc.queryForList("SELECT DISTINCT invoice_id FROM allocation WHERE proposal_id = ?", Long.class, proposalId);
-        // A reviewer may have edited it a moment ago: the guard is part of the DELETE.
-        int deleted = jdbc.update("DELETE FROM proposal WHERE id = ? AND NOT edited", proposalId);
-        if (deleted == 0) return false;
+        jdbc.update("DELETE FROM allocation WHERE proposal_id = ? AND status = 'PROPOSED'", proposalId);
+        int deleted = jdbc.update("DELETE FROM proposal WHERE id = ? AND NOT edited"
+                + " AND NOT EXISTS (SELECT 1 FROM allocation WHERE proposal_id = ?)", proposalId, proposalId);
+        if (deleted == 0) {
+            txStatus.setRollbackOnly();   // undo the allocation delete: a reviewer edited or confirmed it
+            log.warn("proposal {} not refreshed: edited or has confirmed allocations", proposalId);
+            return false;
+        }
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
                     "UPDATE payment SET status = 'NEW' WHERE id = ANY(?) AND status = 'PROPOSED'");
