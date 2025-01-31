@@ -17,6 +17,7 @@ public abstract class IngestTestBase extends AbstractPostgresTest {
     @BeforeEach
     void cleanTables() {
         jdbc.update("DELETE FROM allocation");
+        jdbc.update("DELETE FROM proposal");
         jdbc.update("DELETE FROM payment");
         jdbc.update("DELETE FROM invoice");
         jdbc.update("DELETE FROM customer");
