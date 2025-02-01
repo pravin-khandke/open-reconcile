@@ -40,3 +40,9 @@ app:
     cron: ${APP_RETENTION_CRON:0 15 3 * * *}
   inbound:
     watcher-enabled: ${APP_INBOUND_WATCHER_ENABLED:true}
+  matching:
+    # Spring cron (seconds first). Every 10 minutes. Use - to switch the schedule off.
+    cron: ${APP_MATCHING_CRON:0 */10 * * * *}
+    batch-size: 200
+    max-per-run: 10000
+    payment-budget-ms: 2000
