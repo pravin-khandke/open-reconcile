@@ -49,6 +49,13 @@ public record MatchProposal(List<Long> paymentIds, List<ProposedAllocation> allo
         evidence = List.copyOf(evidence);
     }
 
+    /** The same proposal with one more evidence line. */
+    public MatchProposal withEvidence(String line) {
+        List<String> more = new ArrayList<>(evidence);
+        more.add(line);
+        return new MatchProposal(paymentIds, allocations, matchCase, difference, confidence, more, warning);
+    }
+
     /** The payment of a one payment proposal. */
     public long paymentId() {
         return paymentIds.get(0);
@@ -102,9 +109,10 @@ public record MatchProposal(List<Long> paymentIds, List<ProposedAllocation> allo
         List<ProposedAllocation> allocations = new ArrayList<>();
         List<Long> ids = new ArrayList<>();
         for (Payment p : payments) {
-            ids.add(p.getId());
             long give = Math.min(MinorUnits.toUnits(p.getAmount()), left);
+            // A payment that would get no allocation is left out, so none is PROPOSED without one.
             if (give > 0) {
+                ids.add(p.getId());
                 allocations.add(new ProposedAllocation(p.getId(), inv.getId(), MinorUnits.fromUnits(give)));
                 left -= give;
             }

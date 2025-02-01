@@ -150,4 +150,26 @@ class MatchProposalTest {
         assertThat(m.confidence()).isEqualTo(0.65 * MatchProposal.MULTI_FACTOR);
         assertThat(m.confidence()).isLessThan(HIGH);
     }
+
+    @Test
+    void a_partner_that_gets_no_allocation_is_left_out_of_the_multi_payment_proposal() {
+        Payment a = payment("1000.00");
+        Payment b = payment("0.50");   // only inside the tolerance: the invoice is already covered
+        Invoice i = invoice("1000.00");
+        MatchProposal m = MatchProposal.forMultiPayment(List.of(a, b), scored(i, 0.7), List.of(0.7, 0.6),
+                new BigDecimal("0.5000"));
+        assertThat(m.paymentIds()).containsExactly(a.getId());
+        assertThat(m.allocations()).extracting(MatchProposal.ProposedAllocation::paymentId).containsExactly(a.getId());
+        assertThat(m.allocations()).hasSize(1);
+    }
+
+    @Test
+    void with_evidence_adds_one_line_and_keeps_everything_else() {
+        MatchProposal m = build(payment("100.00"), List.of(scored(invoice("100.00"), 0.9)), TOL0);
+        MatchProposal n = m.withEvidence("search hit the time limit");
+        assertThat(n.evidence()).endsWith("search hit the time limit");
+        assertThat(n.evidence()).hasSize(m.evidence().size() + 1);
+        assertThat(n.allocations()).isEqualTo(m.allocations());
+        assertThat(n.confidence()).isEqualTo(m.confidence());
+    }
 }

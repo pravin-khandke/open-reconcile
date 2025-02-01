@@ -272,4 +272,39 @@ class ProposalEngineTest extends MatchingTestBase {
         assertThat(m.matchCase()).isEqualTo(MatchCase.MULTI_PAYMENT);
         assertThat(m.paymentIds()).containsExactly(a.getId(), b.getId());
     }
+
+    @Test
+    void a_blank_payer_never_identifies_the_customer_for_a_multi_payment() {
+        long c = customer(CUSTOMER);
+        invoice(c, "INV-1001", "1000.00", "INR");
+        Payment a = pay("400.00");
+        payments.save(payment("600.00", "INR", null, "NEFT"));
+        MatchProposal withBlankPartner = engine.propose(a, BUDGET).orElseThrow();
+        assertThat(withBlankPartner.matchCase()).isNotEqualTo(MatchCase.MULTI_PAYMENT);
+
+        jdbc.update("DELETE FROM payment");
+        Payment blank = payments.save(payment("400.00", "INR", " ", "NEFT"));
+        payments.save(payment("600.00", "INR", PAYER, "NEFT"));
+        MatchProposal withBlankAnchor = engine.propose(blank, BUDGET).orElse(null);
+        assertThat(withBlankAnchor == null || withBlankAnchor.matchCase() != MatchCase.MULTI_PAYMENT).isTrue();
+    }
+
+    @Test
+    void the_partner_fetch_prefers_payments_close_to_the_payment_date() {
+        long c = customer(CUSTOMER);
+        invoice(c, "INV-1001", "1000.00", "INR");
+        Payment a = pay("400.00");
+        Payment partner = pay("600.00");
+        // More decoys than the fetch size, all dated earlier than the partner and too big to help.
+        java.util.List<Object[]> rows = new java.util.ArrayList<>();
+        for (int i = 0; i < ProposalEngine.PARTNER_FETCH + 10; i++) {
+            rows.add(new Object[] {PAY_DATE.minusDays(29)});
+        }
+        jdbc.batchUpdate("INSERT INTO payment(source, amount, currency, date, payer, narration, status)"
+                + " VALUES ('STATEMENT', 5000.00, 'INR', ?, 'Acme Traders', 'NEFT', 'NEW')", rows, 100,
+                (ps, r) -> ps.setObject(1, r[0]));
+        MatchProposal m = engine.propose(a, BUDGET).orElseThrow();
+        assertThat(m.matchCase()).isEqualTo(MatchCase.MULTI_PAYMENT);
+        assertThat(m.paymentIds()).containsExactly(a.getId(), partner.getId());
+    }
 }
