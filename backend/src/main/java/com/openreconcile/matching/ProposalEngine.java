@@ -71,6 +71,16 @@ public class ProposalEngine {
     /** Empty when the payment is not NEW and proposable, or nothing plausible was found. */
     @Transactional(readOnly = true)
     public Optional<MatchProposal> propose(Payment p, Duration budget) {
+        boolean[] timedOut = new boolean[1];
+        Optional<MatchProposal> result = compute(p, budget, timedOut);
+        if (timedOut[0]) {
+            return result.map(m -> m.withEvidence("a combination search hit the time limit, other splits or "
+                    + "payment sets may exist that were not looked at"));
+        }
+        return result;
+    }
+
+    private Optional<MatchProposal> compute(Payment p, Duration budget, boolean[] timedOut) {
         if (p.getStatus() != PaymentStatus.NEW || !p.isProposable() || p.isReturnEntry() || p.isNeedsManualEntry()
                 || p.getAmount() == null || p.getAmount().signum() <= 0) {
             return Optional.empty();
@@ -93,7 +103,7 @@ public class ProposalEngine {
                 break;   // the list is best score first
             }
         }
-        if (maxSplit >= 2) addSplits(p, candidates, maxSplit, tol, deadline, balanced);
+        if (maxSplit >= 2) addSplits(p, candidates, maxSplit, tol, deadline, balanced, timedOut);
         if (!balanced.isEmpty()) {
             MatchProposal best = balanced.get(0);
             for (MatchProposal m : balanced) if (m.confidence() > best.confidence()) best = m;
@@ -102,7 +112,7 @@ public class ProposalEngine {
 
         MatchProposal top = single(p, candidates.get(0), tol);
         if (maxSplit >= 2) {
-            Optional<MatchProposal> multi = multiPayment(p, candidates, maxSplit, tol, deadline);
+            Optional<MatchProposal> multi = multiPayment(p, candidates, maxSplit, tol, deadline, timedOut);
             // A multi payment must be stronger than the single proposal, or the single one stays.
             if (multi.isPresent() && multi.get().confidence() > top.confidence()) return multi;
         }
@@ -115,7 +125,7 @@ public class ProposalEngine {
     }
 
     private void addSplits(Payment p, List<ScoredInvoice> candidates, int maxSplit, long tol, long deadline,
-                           List<MatchProposal> out) {
+                           List<MatchProposal> out, boolean[] timedOut) {
         Map<Long, List<ScoredInvoice>> byCustomer = new LinkedHashMap<>();
         for (ScoredInvoice s : candidates) byCustomer.computeIfAbsent(s.invoice().getCustomerId(), k -> new ArrayList<>()).add(s);
         int groups = 0;
@@ -124,7 +134,9 @@ public class ProposalEngine {
             if (groups++ == MAX_GROUPS) break;
             Duration left = Duration.ofNanos(Math.max(0L, deadline - System.nanoTime()));
             List<Invoice> invoices = group.stream().map(ScoredInvoice::invoice).toList();
-            List<List<Invoice>> found = combinations.find(p.getAmount(), invoices, maxSplit, left);
+            CombinationFinder.Combos result = combinations.findResult(p.getAmount(), invoices, maxSplit, left, System::nanoTime);
+            if (result.timedOut()) timedOut[0] = true;
+            List<List<Invoice>> found = result.combinations();
             if (found.isEmpty()) continue;
             Map<Long, ScoredInvoice> byId = new LinkedHashMap<>();
             for (ScoredInvoice s : group) byId.put(s.invoice().getId(), s);
@@ -137,7 +149,7 @@ public class ProposalEngine {
 
     /** Other NEW payments that, together with this one, pay one of the best invoices for this payment. */
     private Optional<MatchProposal> multiPayment(Payment p, List<ScoredInvoice> candidates, int maxPayments,
-                                                 long tol, long deadline) {
+                                                 long tol, long deadline, boolean[] timedOut) {
         long amount = MinorUnits.toUnits(p.getAmount());
         int window = settings.getInt(SettingKey.DATE_WINDOW_DAYS);
         List<Payment> pool = null;
@@ -177,8 +189,10 @@ public class ProposalEngine {
             if (partners.isEmpty()) continue;
             long[] units = partners.stream().mapToLong(x -> MinorUnits.toUnits(x.getAmount())).toArray();
             Duration left = Duration.ofNanos(Math.max(0L, deadline - System.nanoTime()));
-            List<int[]> found = CombinationFinder.subsets(units, need, tol, 1, Math.min(maxPayments - 1, units.length),
-                    left, System::nanoTime);
+            CombinationFinder.Subsets result = CombinationFinder.subsets(units, need, tol, 1,
+                    Math.min(maxPayments - 1, units.length), left, System::nanoTime);
+            if (result.timedOut()) timedOut[0] = true;
+            List<int[]> found = result.found();
             int[] pick = null;
             for (int[] combo : found) {
                 boolean free = true;

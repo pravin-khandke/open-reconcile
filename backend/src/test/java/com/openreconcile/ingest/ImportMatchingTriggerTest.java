@@ -11,7 +11,6 @@ import com.openreconcile.profile.InputProfileService;
 import com.openreconcile.profile.ProfileFormat;
 import com.openreconcile.profile.ProfileKind;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
@@ -97,6 +96,6 @@ class ImportMatchingTriggerTest extends IngestTestBase {
         ImportFile dup = submit("two.csv", csv, p);
         assertThat(dup.getStatus()).isEqualTo("DUPLICATE");
         assertThat(CALLS.poll(1, TimeUnit.SECONDS)).isNull();
-        assertThat(List.of(dup.getStatus())).containsExactly("DUPLICATE");
+        assertThat(dup.getDuplicateOf()).as("the duplicate points at the import that holds the bytes").isNotNull();
     }
 }
