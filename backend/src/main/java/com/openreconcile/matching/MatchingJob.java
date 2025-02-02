@@ -6,6 +6,8 @@ import com.openreconcile.domain.PaymentStatus;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,10 +33,12 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p><b>Bounds.</b> Payments are read in batches ({@code app.matching.batch-size}, 200), at most
  * {@code app.matching.max-per-run} (10,000) per run, and each payment gets a time budget
- * ({@code app.matching.payment-budget-ms}, 2000) for the combination searches.
+ * ({@code app.matching.payment-budget-ms}, 2000) for the combination searches. A run also stops at a
+ * wall-clock cap ({@code app.matching.max-run-ms}, 5 minutes) and the next run continues.
  *
- * <p><b>One run at a time.</b> A second call while a run is going returns a refused summary at once. Payments
- * that arrive then are picked up by the next run (the schedule is {@code app.matching.cron}, every 10 minutes
+ * <p><b>One run at a time.</b> A second call while a run is going returns a refused summary at once. A refused
+ * {@code runForImport} is remembered and run when the running one has finished. Other payments are picked up by
+ * the next run (the schedule is {@code app.matching.cron}, every 10 minutes
  * by default, {@code -} switches it off).
  */
 @Component
@@ -51,14 +55,18 @@ public class MatchingJob implements MatchRunner {
     private final int batchSize;
     private final int maxPerRun;
     private final Duration budget;
+    private final Duration maxRun;
     private final AtomicBoolean running = new AtomicBoolean();
+    /** Imports whose run was refused because another run was going. They are run when the lock frees. */
+    private final Set<Long> pendingImports = ConcurrentHashMap.newKeySet();
 
     @Autowired
     public MatchingJob(JdbcTemplate jdbc, ProposalEngine engine, ProposalStore store, TransactionTemplate tx,
                        PaymentRepository payments,
                        @Value("${app.matching.batch-size:200}") int batchSize,
                        @Value("${app.matching.max-per-run:10000}") int maxPerRun,
-                       @Value("${app.matching.payment-budget-ms:2000}") long budgetMillis) {
+                       @Value("${app.matching.payment-budget-ms:2000}") long budgetMillis,
+                       @Value("${app.matching.max-run-ms:300000}") long maxRunMillis) {
         this.jdbc = jdbc;
         this.engine = engine;
         this.store = store;
@@ -67,6 +75,7 @@ public class MatchingJob implements MatchRunner {
         this.batchSize = Math.max(1, batchSize);
         this.maxPerRun = Math.max(1, maxPerRun);
         this.budget = Duration.ofMillis(Math.max(1, budgetMillis));
+        this.maxRun = Duration.ofMillis(Math.max(1, maxRunMillis));
     }
 
     @Scheduled(cron = "${app.matching.cron:0 */10 * * * *}")
@@ -89,42 +98,65 @@ public class MatchingJob implements MatchRunner {
     private MatchRunSummary execute(Long importFileId) {
         if (!running.compareAndSet(false, true)) {
             log.info("matching run refused: another run is in progress");
+            if (importFileId != null) pendingImports.add(importFileId);
             return MatchRunSummary.refusedRun();
         }
+        MatchRunSummary summary;
         try {
-            int refreshed = store.refreshStale();
-            int examined = 0;
-            int proposed = 0;
-            int none = 0;
-            int skipped = 0;
-            int failed = 0;
-            long lastId = 0;
-            while (examined < maxPerRun) {
-                List<Long> ids = nextBatch(lastId, Math.min(batchSize, maxPerRun - examined), importFileId);
-                if (ids.isEmpty()) break;
-                for (long id : ids) {
-                    lastId = id;
-                    examined++;
-                    try {
-                        Outcome o = processOne(id);
-                        switch (o) {
-                            case PROPOSED -> proposed++;
-                            case NO_PROPOSAL -> none++;
-                            case SKIPPED -> skipped++;
-                        }
-                    } catch (ProposalStore.ProposalConflictException e) {
-                        skipped++;
-                    } catch (Exception e) {
-                        failed++;
-                        log.error("matching failed for payment {}, skipped: {}", id, e.toString());
-                        log.debug("matching failure detail for payment {}", id, e);
-                    }
-                }
-            }
-            return new MatchRunSummary(examined, proposed, none, skipped, failed, refreshed, false);
+            summary = runLocked(importFileId);
         } finally {
             running.set(false);
         }
+        drainPendingImports();
+        return summary;
+    }
+
+    /** Runs the imports that were refused while the lock was held. Each one is removed before it is run. */
+    private void drainPendingImports() {
+        for (Long id : List.copyOf(pendingImports)) {
+            if (pendingImports.remove(id)) execute(id);
+        }
+    }
+
+    private MatchRunSummary runLocked(Long importFileId) {
+        long stopAt = System.nanoTime() + maxRun.toNanos();
+        boolean stoppedEarly = false;
+        int refreshed = store.refreshStale();
+        int examined = 0;
+        int proposed = 0;
+        int none = 0;
+        int skipped = 0;
+        int failed = 0;
+        long lastId = 0;
+        outer:
+        while (examined < maxPerRun) {
+            List<Long> ids = nextBatch(lastId, Math.min(batchSize, maxPerRun - examined), importFileId);
+            if (ids.isEmpty()) break;
+            for (long id : ids) {
+                if (System.nanoTime() - stopAt > 0) {
+                    stoppedEarly = true;
+                    log.warn("matching run stopped at its time cap of {} after {} payments", maxRun, examined);
+                    break outer;
+                }
+                lastId = id;
+                examined++;
+                try {
+                    Outcome o = processOne(id);
+                    switch (o) {
+                        case PROPOSED -> proposed++;
+                        case NO_PROPOSAL -> none++;
+                        case SKIPPED -> skipped++;
+                    }
+                } catch (ProposalStore.ProposalConflictException e) {
+                    skipped++;
+                } catch (Exception e) {
+                    failed++;
+                    log.error("matching failed for payment {}, skipped: {}", id, e.toString());
+                    log.debug("matching failure detail for payment {}", id, e);
+                }
+            }
+        }
+        return new MatchRunSummary(examined, proposed, none, skipped, failed, refreshed, false, stoppedEarly);
     }
 
     private List<Long> nextBatch(long afterId, int limit, Long importFileId) {

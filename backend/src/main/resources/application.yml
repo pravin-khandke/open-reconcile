@@ -46,3 +46,5 @@ app:
     batch-size: 200
     max-per-run: 10000
     payment-budget-ms: 2000
+    # Wall-clock cap of one run. The next run continues where it stopped.
+    max-run-ms: 300000
