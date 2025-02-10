@@ -32,6 +32,7 @@ public class AjaxHeaderInterceptor implements HandlerInterceptor, WebMvcConfigur
             reject(res, 403, "the X-Requested-With: XMLHttpRequest header is required");
             return false;
         }
+        if (!hm.getMethodAnnotation(RequireAjaxHeader.class).multipart()) return true;
         String type = req.getContentType();
         if (type == null || !type.toLowerCase(Locale.ROOT).startsWith("multipart/form-data")) {
             reject(res, 415, "the request must be multipart/form-data with a file part");
