@@ -85,7 +85,7 @@ public class ProposalStore {
         Long[] paymentIds = p.paymentIds().toArray(new Long[0]);
         int claimed = jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "UPDATE payment SET status = 'PROPOSED' WHERE id = ANY(?) AND status = 'NEW' AND proposable");
+                    "UPDATE payment SET status = 'PROPOSED', version = version + 1 WHERE id = ANY(?) AND status = 'NEW' AND proposable");
             ps.setArray(1, con.createArrayOf("bigint", paymentIds));
             return ps;
         });
@@ -174,12 +174,18 @@ public class ProposalStore {
         }
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "UPDATE payment SET status = 'NEW' WHERE id = ANY(?) AND status = 'PROPOSED'");
+                    "UPDATE payment SET status = 'NEW', version = version + 1 WHERE id = ANY(?) AND status = 'PROPOSED'");
             ps.setArray(1, con.createArrayOf("bigint", paymentIds.toArray(new Long[0])));
             return ps;
         });
         refreshContested(invoiceIds);
         return true;
+    }
+
+    /** Recomputes the fingerprint of a proposal after a reviewer changed it. Call inside the caller's transaction. */
+    public void refreshFingerprint(long proposalId) {
+        String fp = fingerprints(List.of(proposalId)).get(proposalId);
+        if (fp != null) jdbc.update("UPDATE proposal SET fingerprint = ? WHERE id = ?", fp, proposalId);
     }
 
     private Map<Long, String> storedFingerprints(Collection<Long> ids) {
@@ -233,12 +239,12 @@ public class ProposalStore {
      * Rebuilds the contested flag and evidence line of every proposal that allocates to one of these invoices.
      * Only PROPOSED allocations count. A proposal that shares no invoice with another one is not contested.
      */
-    void refreshContested(Collection<Long> invoiceIds) {
+    public void refreshContested(Collection<Long> invoiceIds) {
         if (invoiceIds.isEmpty()) return;
         Long[] ids = invoiceIds.toArray(new Long[0]);
         Set<Long> affected = new LinkedHashSet<>(jdbc.query(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "SELECT DISTINCT proposal_id FROM allocation WHERE invoice_id = ANY(?) AND status = 'PROPOSED' AND proposal_id IS NOT NULL");
+                    "SELECT DISTINCT proposal_id FROM allocation WHERE invoice_id = ANY(?) AND status = 'PROPOSED' AND proposal_id IS NOT NULL ORDER BY proposal_id");
             ps.setArray(1, con.createArrayOf("bigint", ids));
             return ps;
         }, (rs, n) -> rs.getLong(1)));
