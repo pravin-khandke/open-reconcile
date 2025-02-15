@@ -163,21 +163,79 @@ class ProposalStoreTest extends MatchingTestBase {
     }
 
     @Test
-    void refreshing_one_of_two_contested_proposals_clears_the_flag_on_the_other() {
+    void removing_one_of_two_contested_proposals_clears_the_flag_on_the_other() {
         long c = customer("Acme Traders");
         long inv = invoice(c, "INV-1", "100.00", "INR");
-        long inv2 = invoice(c, "INV-2", "50.00", "INR");
         long p1 = pay("100.00");
         long p2 = pay("100.00");
         long id1 = save(proposal(MatchCase.EXACT, List.of(p1), List.of(new ProposedAllocation(p1, inv, new BigDecimal("100.00"))), "0"));
         long id2 = save(proposal(MatchCase.EXACT, List.of(p2), List.of(new ProposedAllocation(p2, inv, new BigDecimal("100.00"))), "0"));
-        jdbc.update("UPDATE invoice SET remaining = 90.00 WHERE id = ?", inv);
-        // Both change with the invoice, so both go. Re-propose only the second and the flag must be clean.
-        assertThat(store.refreshStale()).isEqualTo(2);
-        long id3 = save(proposal(MatchCase.UNDERPAYMENT, List.of(p2), List.of(new ProposedAllocation(p2, inv, new BigDecimal("90.00"))), "10"));
-        assertThat(jdbc.queryForObject("SELECT contested FROM proposal WHERE id = ?", Boolean.class, id3)).isFalse();
-        assertThat(jdbc.queryForObject("SELECT evidence FROM proposal WHERE id = ?", String.class, id3)).doesNotContain("contested");
-        assertThat(inv2).isPositive();
-        assertThat(id1).isNotEqualTo(id2);
+        assertThat(jdbc.queryForObject("SELECT contested FROM proposal WHERE id = ?", Boolean.class, id1)).isTrue();
+        // Only the first proposal is stale: the second keeps its payment but its own fingerprint is unchanged.
+        jdbc.update("UPDATE payment SET amount = 99.00 WHERE id = ?", p1);
+        assertThat(store.refreshStale()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM proposal WHERE id = ?", Integer.class, id1)).isZero();
+        assertThat(jdbc.queryForObject("SELECT contested FROM proposal WHERE id = ?", Boolean.class, id2)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT evidence FROM proposal WHERE id = ?", String.class, id2))
+                .doesNotContain("contested").contains("evidence line");
+        assertThat(status(p1)).isEqualTo("NEW");
+        assertThat(status(p2)).isEqualTo("PROPOSED");
+    }
+
+    @Test
+    void a_revert_after_an_approval_landed_leaves_the_proposal_and_confirmed_allocations_alone() {
+        long c = customer("Acme Traders");
+        long inv = invoice(c, "INV-1", "100.00", "INR");
+        long p = pay("100.00");
+        long id = save(proposal(MatchCase.EXACT, List.of(p), List.of(new ProposedAllocation(p, inv, new BigDecimal("100.00"))), "0"));
+        // The reviewer's approval commits after the stale candidate query and before the revert.
+        jdbc.update("UPDATE payment SET status = 'APPROVED' WHERE id = ?", p);
+        jdbc.update("UPDATE allocation SET status = 'CONFIRMED' WHERE proposal_id = ?", id);
+
+        Boolean reverted = tx.execute(s -> store.revert(id, s));
+        assertThat(reverted).isFalse();
+        assertThat(status(p)).isEqualTo("APPROVED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM proposal WHERE id = ?", Integer.class, id)).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT status FROM allocation WHERE proposal_id = ?", String.class, id))
+                .containsExactly("CONFIRMED");
+    }
+
+    @Test
+    void a_confirmed_allocation_blocks_the_revert_even_when_the_payment_still_reads_proposed() {
+        long c = customer("Acme Traders");
+        long inv = invoice(c, "INV-1", "100.00", "INR");
+        long p = pay("100.00");
+        long id = save(proposal(MatchCase.EXACT, List.of(p), List.of(new ProposedAllocation(p, inv, new BigDecimal("100.00"))), "0"));
+        jdbc.update("UPDATE allocation SET status = 'CONFIRMED' WHERE proposal_id = ?", id);
+        Boolean reverted = tx.execute(s -> store.revert(id, s));
+        assertThat(reverted).isFalse();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM proposal WHERE id = ?", Integer.class, id)).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT status FROM allocation WHERE proposal_id = ?", String.class, id))
+                .containsExactly("CONFIRMED");
+        assertThat(status(p)).isEqualTo("PROPOSED");
+    }
+
+    @Test
+    void the_database_refuses_to_delete_a_proposal_that_still_has_allocations() {
+        long c = customer("Acme Traders");
+        long inv = invoice(c, "INV-1", "100.00", "INR");
+        long p = pay("100.00");
+        long id = save(proposal(MatchCase.EXACT, List.of(p), List.of(new ProposedAllocation(p, inv, new BigDecimal("100.00"))), "0"));
+        assertThatThrownBy(() -> jdbc.update("DELETE FROM proposal WHERE id = ?", id))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM allocation WHERE proposal_id = ?", Integer.class, id)).isEqualTo(1);
+    }
+
+    @Test
+    void a_normal_revert_removes_the_proposed_allocations_and_the_proposal() {
+        long c = customer("Acme Traders");
+        long inv = invoice(c, "INV-1", "100.00", "INR");
+        long p = pay("100.00");
+        long id = save(proposal(MatchCase.EXACT, List.of(p), List.of(new ProposedAllocation(p, inv, new BigDecimal("100.00"))), "0"));
+        Boolean reverted = tx.execute(s -> store.revert(id, s));
+        assertThat(reverted).isTrue();
+        assertThat(status(p)).isEqualTo("NEW");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM allocation", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM proposal", Integer.class)).isZero();
     }
 }
