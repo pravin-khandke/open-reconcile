@@ -14,7 +14,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -151,7 +150,7 @@ public class ProposalEngine {
             anchors++;
             if (pool == null) {
                 pool = payments.findPartnerCandidates(p.getCurrency(), p.getDate().minusDays(window),
-                        p.getDate().plusDays(window), p.getId(), PageRequest.of(0, PARTNER_FETCH));
+                        p.getDate().plusDays(window), p.getId(), p.getDate(), PARTNER_FETCH);
             }
             String customerName = customers.findById(anchor.invoice().getCustomerId()).map(c -> c.getName()).orElse(null);
             long need = remaining - amount;
@@ -228,7 +227,8 @@ public class ProposalEngine {
     }
 
     private static boolean samePayer(Payment a, Payment b) {
-        if (a.getPayer() == null || a.getPayer().isBlank() || b.getPayer() == null || b.getPayer().isBlank()) return true;
+        // Both payers must be known: a blank payer does not identify a customer.
+        if (a.getPayer() == null || a.getPayer().isBlank() || b.getPayer() == null || b.getPayer().isBlank()) return false;
         return Scorer.nameSimilarity(a.getPayer(), b.getPayer()) >= SAME_PAYER;
     }
 }
