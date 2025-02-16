@@ -95,13 +95,13 @@ class CombinationFinderTest {
 
     @Test
     void a_real_clock_limit_on_a_hard_instance_returns_quickly() {
-        // 60 amounts 100.00, 100.10, 100.20 ... all end in a zero cent, so no sum can be 700.05. Seven of
-        // them reach about 700, so bounds prune nothing and the search space (millions of subsets) cannot
+        // 60 amounts 90.00, 90.10, 90.20 ... all end in a zero cent, so no sum can be 740.05. Eight of
+        // them add up to about 740, so bounds prune nothing and the search space (millions of subsets) cannot
         // finish: the 100 ms limit has to end it.
         List<Invoice> c = new ArrayList<>();
-        for (int i = 0; i < 60; i++) c.add(inv(BigDecimal.valueOf(10_000 + 10L * i, 2).toPlainString()));
+        for (int i = 0; i < 60; i++) c.add(inv(BigDecimal.valueOf(9_000 + 10L * i, 2).toPlainString()));
         long t0 = System.nanoTime();
-        CombinationFinder.Combos r = finder("0.00").findResult(new BigDecimal("700.05"), c, 10, Duration.ofMillis(100),
+        CombinationFinder.Combos r = finder("0.00").findResult(new BigDecimal("740.05"), c, 10, Duration.ofMillis(100),
                 System::nanoTime);
         assertThat(Duration.ofNanos(System.nanoTime() - t0)).isLessThan(Duration.ofSeconds(3));
         assertThat(r.timedOut()).isTrue();
