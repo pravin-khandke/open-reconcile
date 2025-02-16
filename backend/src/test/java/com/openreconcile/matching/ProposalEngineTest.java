@@ -307,4 +307,18 @@ class ProposalEngineTest extends MatchingTestBase {
         assertThat(m.matchCase()).isEqualTo(MatchCase.MULTI_PAYMENT);
         assertThat(m.paymentIds()).containsExactly(a.getId(), partner.getId());
     }
+
+    @Test
+    void a_timed_out_split_search_is_noted_in_the_evidence() {
+        long c = customer(CUSTOMER);
+        invoice(c, "INV-1", "100.00", "INR");
+        invoice(c, "INV-2", "200.50", "INR");
+        invoice(c, "INV-3", "299.50", "INR");
+        MatchProposal m = engine.propose(pay("600.00"), Duration.ZERO).orElseThrow();
+        assertThat(m.matchCase()).isNotEqualTo(MatchCase.SPLIT);
+        assertThat(m.evidence()).anyMatch(e -> e.contains("time limit"));
+        MatchProposal ok = engine.propose(payments.findById(pay("600.00").getId()).orElseThrow(), BUDGET).orElseThrow();
+        assertThat(ok.matchCase()).isEqualTo(MatchCase.SPLIT);
+        assertThat(ok.evidence()).noneMatch(e -> e.contains("time limit"));
+    }
 }

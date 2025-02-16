@@ -95,12 +95,30 @@ class CombinationFinderTest {
 
     @Test
     void a_real_clock_limit_on_a_hard_instance_returns_quickly() {
-        List<String> amounts = new ArrayList<>();
-        for (int i = 0; i < 60; i++) amounts.add(String.valueOf(50 + i * 1.37).substring(0, Math.min(6, String.valueOf(50 + i * 1.37).length())));
-        List<Invoice> c = invs(amounts.toArray(new String[0]));
+        // 60 amounts 100.00, 100.10, 100.20 ... all end in a zero cent, so no sum can be 700.05. Seven of
+        // them reach about 700, so bounds prune nothing and the search space (millions of subsets) cannot
+        // finish: the 100 ms limit has to end it.
+        List<Invoice> c = new ArrayList<>();
+        for (int i = 0; i < 60; i++) c.add(inv(BigDecimal.valueOf(10_000 + 10L * i, 2).toPlainString()));
         long t0 = System.nanoTime();
-        finder("0.00").find(new BigDecimal("2000.01"), c, 10, Duration.ofMillis(100));
+        CombinationFinder.Combos r = finder("0.00").findResult(new BigDecimal("700.05"), c, 10, Duration.ofMillis(100),
+                System::nanoTime);
         assertThat(Duration.ofNanos(System.nanoTime() - t0)).isLessThan(Duration.ofSeconds(3));
+        assertThat(r.timedOut()).isTrue();
+    }
+
+    @Test
+    void the_result_says_whether_the_search_timed_out() {
+        List<Invoice> c = invs("600.00", "400.00", "100.00");
+        CombinationFinder.Combos done = finder("0.00").findResult(new BigDecimal("1000.00"), c, 3, Duration.ofSeconds(5),
+                System::nanoTime);
+        assertThat(done.timedOut()).isFalse();
+        assertThat(done.combinations()).hasSize(1);
+        AtomicLong clock = new AtomicLong();
+        CombinationFinder.Combos zero = finder("0.00").findResult(new BigDecimal("1000.00"), c, 3, Duration.ZERO,
+                () -> clock.addAndGet(1_000_000));
+        assertThat(zero.timedOut()).isTrue();
+        assertThat(zero.combinations()).isEmpty();
     }
 
     @Test

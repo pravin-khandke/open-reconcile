@@ -58,22 +58,32 @@ public class CombinationFinder {
         this.tolerance = tolerance;
     }
 
+    /** The combinations and whether the time limit (or the node cap) ended the search early. */
+    public record Combos(List<List<Invoice>> combinations, boolean timedOut) {}
+
+    /** As {@link #findResult}, keeping only the combinations. */
     public List<List<Invoice>> find(BigDecimal amount, List<Invoice> candidates, int maxSize, Duration limit) {
-        return find(amount, candidates, maxSize, limit, System::nanoTime);
+        return findResult(amount, candidates, maxSize, limit, System::nanoTime).combinations();
     }
 
     List<List<Invoice>> find(BigDecimal amount, List<Invoice> candidates, int maxSize, Duration limit,
                              LongSupplier nanoClock) {
-        if (amount == null || candidates == null || candidates.isEmpty() || maxSize < 2) return List.of();
+        return findResult(amount, candidates, maxSize, limit, nanoClock).combinations();
+    }
+
+    /** Same search, also telling the caller when it was cut short, so the result may be incomplete. */
+    public Combos findResult(BigDecimal amount, List<Invoice> candidates, int maxSize, Duration limit,
+                             LongSupplier nanoClock) {
+        if (amount == null || candidates == null || candidates.isEmpty() || maxSize < 2) return new Combos(List.of(), false);
         long target;
         long tolerance;
         try {
             target = MinorUnits.toUnits(amount);
             tolerance = MinorUnits.toleranceUnits(this.tolerance.get());
         } catch (ArithmeticException e) {
-            return List.of();
+            return new Combos(List.of(), false);
         }
-        if (target <= 0) return List.of();
+        if (target <= 0) return new Combos(List.of(), false);
 
         List<Invoice> used = new ArrayList<>();
         List<Long> unitList = new ArrayList<>();
@@ -91,24 +101,27 @@ public class CombinationFinder {
             unitList.add(u);
         }
         long[] units = unitList.stream().mapToLong(Long::longValue).toArray();
-        List<int[]> subsets = subsets(units, target, tolerance, 2, Math.min(maxSize, units.length), limit, nanoClock);
-        List<List<Invoice>> out = new ArrayList<>(subsets.size());
-        for (int[] s : subsets) {
+        Subsets found = subsets(units, target, tolerance, 2, Math.min(maxSize, units.length), limit, nanoClock);
+        List<List<Invoice>> out = new ArrayList<>(found.found().size());
+        for (int[] s : found.found()) {
             List<Invoice> combo = new ArrayList<>(s.length);
             for (int idx : s) combo.add(used.get(idx));
             out.add(combo);
         }
-        return out;
+        return new Combos(out, found.timedOut());
     }
+
+    /** Index sets found by {@link #subsets} and whether the search was cut short by time or the node cap. */
+    record Subsets(List<int[]> found, boolean timedOut) {}
 
     /**
      * The core search on integer units. Returns index sets (ascending inside each set) into {@code units},
      * best first, at most {@link #MAX_RESULTS}. Only positive units are used. Sizes minSize..maxSize.
      */
-    static List<int[]> subsets(long[] units, long target, long tolerance, int minSize, int maxSize,
-                               Duration limit, LongSupplier nanoClock) {
+    static Subsets subsets(long[] units, long target, long tolerance, int minSize, int maxSize,
+                           Duration limit, LongSupplier nanoClock) {
         int n = units.length;
-        if (n == 0 || minSize < 1 || maxSize < minSize || target <= 0) return List.of();
+        if (n == 0 || minSize < 1 || maxSize < minSize || target <= 0) return new Subsets(List.of(), false);
         long deadline = nanoClock.getAsLong() + Math.max(0L, limit.toNanos());
         // Sort positions by amount, largest first, ties by position so the walk is deterministic.
         Integer[] order = new Integer[n];
@@ -134,7 +147,7 @@ public class CombinationFinder {
             if (found.size() >= MAX_RESULTS) break;
         }
         found.sort((a, b) -> compare(a, b, units, target));
-        return found.size() > MAX_RESULTS ? new ArrayList<>(found.subList(0, MAX_RESULTS)) : found;
+        return new Subsets(found.size() > MAX_RESULTS ? new ArrayList<>(found.subList(0, MAX_RESULTS)) : found, walk.timedOut);
     }
 
     private static int compare(int[] a, int[] b, long[] units, long target) {
@@ -167,6 +180,7 @@ public class CombinationFinder {
         private final int n;
         final List<int[]> results = new ArrayList<>();
         boolean stop;
+        boolean timedOut;
         private long nodes;
         private int size;
         private int[] chosen;
@@ -192,10 +206,12 @@ public class CombinationFinder {
                 if (stop) return;
                 if ((nodes++ & (CLOCK_EVERY - 1)) == 0 && clock.getAsLong() - deadline > 0) {
                     stop = true;
+                    timedOut = true;
                     return;
                 }
                 if (nodes > MAX_NODES) {
                     stop = true;
+                    timedOut = true;
                     return;
                 }
                 long ns = sum + sorted[i];
