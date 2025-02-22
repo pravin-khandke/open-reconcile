@@ -26,7 +26,7 @@
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <flyway.version>11.2.0</flyway.version>
-    <postgresql.version>42.7.4</postgresql.version>
+    <postgresql.version>42.7.5</postgresql.version>
     <testcontainers.version>1.20.2</testcontainers.version>
     <junit-jupiter.version>5.11.1</junit-jupiter.version>
     <poi.version>5.4.0</poi.version>
