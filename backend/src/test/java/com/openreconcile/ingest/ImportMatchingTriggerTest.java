@@ -43,7 +43,7 @@ class ImportMatchingTriggerTest extends IngestTestBase {
                 int visible = jdbc.queryForObject("SELECT count(*) FROM payment WHERE import_file_id = ?", Integer.class, id);
                 CALLS.add(new Call(id, TransactionSynchronizationManager.isActualTransactionActive(), visible,
                         Thread.currentThread().getName()));
-                return new MatchRunSummary(0, 0, 0, 0, 0, 0, false);
+                return new MatchRunSummary(0, 0, 0, 0, 0, 0, false, false);
             };
         }
     }

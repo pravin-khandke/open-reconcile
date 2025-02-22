@@ -30,7 +30,7 @@ class MatchingJobTest extends MatchingTestBase {
     @Autowired TransactionTemplate tx;
 
     private MatchingJob jobWith(ProposalEngine e, int batch, int cap) {
-        return new MatchingJob(jdbc, e, store, tx, payments, batch, cap, 5_000);
+        return new MatchingJob(jdbc, e, store, tx, payments, batch, cap, 5_000, 600_000);
     }
 
     private Payment pay(String amount) {
@@ -293,5 +293,73 @@ class MatchingJobTest extends MatchingTestBase {
         assertThat(s.noProposal()).isEqualTo(1);
         assertThat(status(p.getId())).isEqualTo("NEW");
         assertThat(new ArrayList<>(jdbc.queryForList("SELECT status FROM payment", String.class))).containsExactly("NEW");
+    }
+
+    @Test
+    void a_run_stops_at_its_wall_clock_cap_and_the_next_run_continues() {
+        long c = customer(CUSTOMER);
+        for (int i = 1; i <= 10; i++) {
+            invoice(c, "INV-" + i, i + "00.00", "INR");
+            pay(i + "00.00");
+        }
+        ProposalEngine slow = new SelectiveEngine(engine, -1) {
+            @Override
+            public Optional<MatchProposal> propose(Payment p, Duration budget) {
+                try {
+                    Thread.sleep(40);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return super.propose(p, budget);
+            }
+        };
+        MatchingJob capped = new MatchingJob(jdbc, slow, store, tx, payments, 200, 1000, 5_000, 150);
+        MatchRunSummary first = capped.run();
+        assertThat(first.stoppedEarly()).isTrue();
+        assertThat(first.examined()).isBetween(1, 9);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment WHERE status = 'NEW'", Integer.class)).isPositive();
+        MatchingJob uncapped = jobWith(engine, 200, 1000);
+        MatchRunSummary rest = uncapped.run();
+        assertThat(rest.stoppedEarly()).isFalse();
+        assertThat(first.examined() + rest.examined()).isEqualTo(10);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment WHERE status = 'NEW'", Integer.class)).isZero();
+    }
+
+    @Test
+    void an_import_run_that_was_refused_is_run_once_the_lock_is_free() throws Exception {
+        long c = customer(CUSTOMER);
+        invoice(c, "INV-1", "100.00", "INR");
+        invoice(c, "INV-2", "250.00", "INR");
+        Payment first = pay("100.00");
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ProposalEngine blocking = new SelectiveEngine(engine, -1) {
+            @Override
+            public Optional<MatchProposal> propose(Payment p, Duration budget) {
+                inside.countDown();
+                try {
+                    release.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return super.propose(p, budget);
+            }
+        };
+        MatchingJob busy = jobWith(blocking, 200, 1000);
+        CompletableFuture<MatchRunSummary> running = CompletableFuture.supplyAsync(busy::run);
+        assertThat(inside.await(30, TimeUnit.SECONDS)).isTrue();
+        // The import lands after the running job has read its batch, so that run cannot see these payments.
+        long file = jdbc.queryForObject(
+                "INSERT INTO import_file(name, sha256, kind, status, original_name) VALUES ('q.csv', 'hq', 'tabular', 'DONE', 'q.csv') RETURNING id",
+                Long.class);
+        Payment late = pay("250.00");
+        jdbc.update("UPDATE payment SET import_file_id = ? WHERE id = ?", file, late.getId());
+        assertThat(busy.runForImport(file).refused()).isTrue();
+        release.countDown();
+        running.get(30, TimeUnit.SECONDS);
+        assertThat(status(first.getId())).isEqualTo("PROPOSED");
+        assertThat(status(late.getId())).as("the refused import run was repeated after the lock freed").isEqualTo("PROPOSED");
+        jdbc.update("UPDATE payment SET import_file_id = NULL");
+        jdbc.update("DELETE FROM import_file WHERE id = ?", file);
     }
 }

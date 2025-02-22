@@ -10,10 +10,11 @@ package com.openreconcile.matching;
  * @param failed     payments that threw an error, logged with the payment id
  * @param refreshed  stale proposals removed at the start of the run
  * @param refused    true when another run was already going and this one did nothing
+ * @param stoppedEarly true when the wall-clock cap of the run ended it before all payments were looked at
  */
 public record MatchRunSummary(int examined, int proposed, int noProposal, int skipped, int failed, int refreshed,
-                              boolean refused) {
+                              boolean refused, boolean stoppedEarly) {
     static MatchRunSummary refusedRun() {
-        return new MatchRunSummary(0, 0, 0, 0, 0, 0, true);
+        return new MatchRunSummary(0, 0, 0, 0, 0, 0, true, false);
     }
 }
