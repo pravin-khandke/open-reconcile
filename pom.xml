@@ -30,7 +30,7 @@
     <testcontainers.version>1.20.2</testcontainers.version>
     <junit-jupiter.version>5.11.1</junit-jupiter.version>
     <poi.version>5.4.0</poi.version>
-    <opencsv.version>5.9</opencsv.version>
+    <opencsv.version>5.10</opencsv.version>
     <!-- Both released before 2024-12-02, the date of the next scheduled commit -->
     <tess4j.version>5.14.0</tess4j.version>
     <pdfbox.version>3.0.3</pdfbox.version>
