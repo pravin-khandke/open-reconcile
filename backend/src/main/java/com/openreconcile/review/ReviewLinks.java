@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Links and unlinks invoices of one payment. A link by a person creates the proposal when there is none and
- * flags it {@code edited}, so the matching job never replaces it. The case and difference are recomputed with
+ * flags it {@code edited} (every link and unlink does, also on a proposal the system made), so the matching job never replaces or refreshes it. The case and difference are recomputed with
  * {@link MatchClassifier} after every change.
  *
  * <p><b>Rules for a link.</b> The amount is above zero (4 decimals at most), not above the invoice's current
@@ -195,7 +195,7 @@ class ReviewLinks {
         }
         MatchResult result = classifier.classify(pay, list);
         boolean warning = result.matchCase() == com.openreconcile.matching.MatchCase.SPLIT && result.difference().signum() != 0;
-        jdbc.update("UPDATE proposal SET match_case = ?, difference = ?, warning = ?, evidence = CASE WHEN evidence LIKE '%edited by a reviewer%'"
+        jdbc.update("UPDATE proposal SET edited = true, match_case = ?, difference = ?, warning = ?, evidence = CASE WHEN evidence LIKE '%edited by a reviewer%'"
                         + " THEN evidence WHEN evidence = '' THEN 'edited by a reviewer' ELSE evidence || E'\\n' || 'edited by a reviewer' END"
                         + " WHERE id = ?", result.matchCase().name(), result.difference(), warning, proposalId);
         return result.matchCase().name();
