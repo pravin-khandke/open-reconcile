@@ -51,6 +51,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * refuses to delete a proposal whose payments are not all PROPOSED or any of whose allocations left PROPOSED.
  * Since V13 the allocation foreign key is ON DELETE RESTRICT, so a proposal with confirmed allocations cannot
  * be deleted by mistake either.
+ *
+ * <p><b>Lock order.</b> Every writer that locks several payment rows locks them in ascending id order
+ * ({@code SELECT ... WHERE id = ANY(?) ORDER BY id FOR UPDATE}), and locks invoice rows only after the
+ * payments, also in ascending id order. Two writers that share payments therefore queue instead of deadlocking.
  */
 @Component
 public class ProposalStore {
@@ -151,7 +155,7 @@ public class ProposalStore {
     boolean revert(long proposalId, TransactionStatus txStatus) {
         List<Long> paymentIds = jdbc.queryForList("SELECT payment_id FROM proposal_payment WHERE proposal_id = ?", Long.class, proposalId);
         List<String> statuses = jdbc.query(con -> {
-            PreparedStatement ps = con.prepareStatement("SELECT status FROM payment WHERE id = ANY(?) FOR UPDATE");
+            PreparedStatement ps = con.prepareStatement("SELECT status FROM payment WHERE id = ANY(?) ORDER BY id FOR UPDATE");
             ps.setArray(1, con.createArrayOf("bigint", paymentIds.toArray(new Long[0])));
             return ps;
         }, (rs, n) -> rs.getString(1));
