@@ -70,10 +70,6 @@ abstract class ReviewTestBase extends AbstractPostgresTest {
         return tx.execute(s -> store.save(p));
     }
 
-    protected ReviewModels.ApproveRequest plainApprove() {
-        return new ReviewModels.ApproveRequest(null, null, null, null);
-    }
-
     protected String statusOf(long paymentId) {
         return jdbc.queryForObject("SELECT status FROM payment WHERE id = ?", String.class, paymentId);
     }

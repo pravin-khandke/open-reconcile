@@ -110,7 +110,7 @@ class ReviewEditTest extends ReviewTestBase {
         long inv = invoice(c, "INV-1", "100.00", "INR");
         long p = payment("100.00", "INR", "Acme");
         propose(p, inv, "100.00", MatchCase.EXACT, "0");
-        review.approve(p, plainApprove(), "rev");
+        review.approve(p, new ReviewModels.ApproveRequest(version(p), null, null, null), "rev");
         ReviewException e = refused(() -> review.edit(p, payer(version(p), "Other"), "rev"));
         assertThat(e.status()).isEqualTo(409);
         assertThat(e.getMessage()).contains("reopen");

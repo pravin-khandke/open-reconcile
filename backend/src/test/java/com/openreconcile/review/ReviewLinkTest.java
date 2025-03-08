@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Test;
 class ReviewLinkTest extends ReviewTestBase {
     private final ObjectMapper json = new ObjectMapper();
 
-    private static ReviewModels.LinkRequest link(long invoice, String amount) {
-        return new ReviewModels.LinkRequest(null, invoice, new BigDecimal(amount));
+    private ReviewModels.LinkRequest link(long paymentId, long invoice, String amount) {
+        return new ReviewModels.LinkRequest(version(paymentId), invoice, new BigDecimal(amount));
     }
 
     @Test
@@ -22,7 +22,7 @@ class ReviewLinkTest extends ReviewTestBase {
         long c = customer("Acme");
         long inv = invoice(c, "INV-1", "100.00", "INR");
         long p = payment("100.00", "INR", "Acme");
-        PaymentDetail d = review.link(p, link(inv, "100.00"), "rev");
+        PaymentDetail d = review.link(p, link(p, inv, "100.00"), "rev");
 
         assertThat(d.status()).isEqualTo("PROPOSED");
         assertThat(d.proposal().edited()).isTrue();
@@ -38,14 +38,14 @@ class ReviewLinkTest extends ReviewTestBase {
         long inv1 = invoice(c, "INV-1", "60.00", "INR");
         long inv2 = invoice(c, "INV-2", "40.00", "INR");
         long p = payment("100.00", "INR", "Acme");
-        review.link(p, link(inv1, "60.00"), "rev");
-        PaymentDetail d = review.link(p, link(inv2, "40.00"), "rev");
+        review.link(p, link(p, inv1, "60.00"), "rev");
+        PaymentDetail d = review.link(p, link(p, inv2, "40.00"), "rev");
         assertThat(d.proposal().matchCase()).isEqualTo("SPLIT");
         assertThat(d.proposal().allocations()).hasSize(2);
         assertThat(d.proposal().difference()).isEqualByComparingTo("0");
 
         // linking the same invoice again replaces that allocation
-        d = review.link(p, link(inv2, "30.00"), "rev");
+        d = review.link(p, link(p, inv2, "30.00"), "rev");
         assertThat(d.proposal().allocations()).hasSize(2);
         assertThat(count("SELECT count(*) FROM allocation WHERE payment_id = ?", p)).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT amount FROM allocation WHERE invoice_id = ?", BigDecimal.class, inv2)).isEqualByComparingTo("30.00");
@@ -61,16 +61,16 @@ class ReviewLinkTest extends ReviewTestBase {
         jdbc.update("UPDATE invoice SET remaining = 0 WHERE id = ?", paid);
         long p = payment("100.00", "INR", "Acme");
 
-        assertThat(refused(() -> review.link(p, link(inv, "0"), "rev")).status()).isEqualTo(400);
-        assertThat(refused(() -> review.link(p, link(inv, "-1"), "rev")).status()).isEqualTo(400);
-        assertThat(refused(() -> review.link(p, link(inv, "1.00001"), "rev")).status()).isEqualTo(400);
-        assertThat(refused(() -> review.link(p, new ReviewModels.LinkRequest(null, null, BigDecimal.ONE), "rev")).status()).isEqualTo(400);
-        assertThat(refused(() -> review.link(p, link(999999L, "1.00"), "rev")).status()).isEqualTo(404);
-        ReviewException cur = refused(() -> review.link(p, link(usdInv, "50.00"), "rev"));
+        assertThat(refused(() -> review.link(p, link(p, inv, "0"), "rev")).status()).isEqualTo(400);
+        assertThat(refused(() -> review.link(p, link(p, inv, "-1"), "rev")).status()).isEqualTo(400);
+        assertThat(refused(() -> review.link(p, link(p, inv, "1.00001"), "rev")).status()).isEqualTo(400);
+        assertThat(refused(() -> review.link(p, new ReviewModels.LinkRequest(version(p), null, BigDecimal.ONE), "rev")).status()).isEqualTo(400);
+        assertThat(refused(() -> review.link(p, link(p, 999999L, "1.00"), "rev")).status()).isEqualTo(404);
+        ReviewException cur = refused(() -> review.link(p, link(p, usdInv, "50.00"), "rev"));
         assertThat(cur.status()).isEqualTo(409);
         assertThat(cur.getMessage()).contains("currency");
-        assertThat(refused(() -> review.link(p, link(paid, "10.00"), "rev")).status()).isEqualTo(409);
-        ReviewException over = refused(() -> review.link(p, link(inv, "100.01"), "rev"));
+        assertThat(refused(() -> review.link(p, link(p, paid, "10.00"), "rev")).status()).isEqualTo(409);
+        ReviewException over = refused(() -> review.link(p, link(p, inv, "100.01"), "rev"));
         assertThat(over.status()).isEqualTo(409);
         assertThat(over.getMessage()).contains("remaining");
         assertThat(statusOf(p)).isEqualTo("NEW");
@@ -83,13 +83,13 @@ class ReviewLinkTest extends ReviewTestBase {
         long inv1 = invoice(c, "INV-1", "80.00", "INR");
         long inv2 = invoice(c, "INV-2", "80.00", "INR");
         long p = payment("100.00", "INR", "Acme");
-        review.link(p, link(inv1, "60.00"), "rev");
-        ReviewException e = refused(() -> review.link(p, link(inv2, "50.00"), "rev"));
+        review.link(p, link(p, inv1, "60.00"), "rev");
+        ReviewException e = refused(() -> review.link(p, link(p, inv2, "50.00"), "rev"));
         assertThat(e.status()).isEqualTo(409);
         assertThat(e.getMessage()).contains("payment");
         assertThat(count("SELECT count(*) FROM allocation WHERE payment_id = ?", p)).isEqualTo(1);
         // replacing the same invoice is measured without its old amount
-        review.link(p, link(inv1, "80.00"), "rev");
+        review.link(p, link(p, inv1, "80.00"), "rev");
     }
 
     @Test
@@ -98,10 +98,10 @@ class ReviewLinkTest extends ReviewTestBase {
         long inv = invoice(c, "INV-1", "100.00", "INR");
         long p = payment("100.00", "INR", "Acme");
         jdbc.update("UPDATE payment SET status = 'UNMATCHED' WHERE id = ?", p);
-        assertThat(refused(() -> review.link(p, link(inv, "10.00"), "rev")).status()).isEqualTo(409);
+        assertThat(refused(() -> review.link(p, link(p, inv, "10.00"), "rev")).status()).isEqualTo(409);
         long q = payment("100.00", "INR", "Acme");
         jdbc.update("UPDATE payment SET proposable = false WHERE id = ?", q);
-        assertThat(refused(() -> review.link(q, link(inv, "10.00"), "rev")).status()).isEqualTo(409);
+        assertThat(refused(() -> review.link(q, link(q, inv, "10.00"), "rev")).status()).isEqualTo(409);
     }
 
     @Test
@@ -113,7 +113,7 @@ class ReviewLinkTest extends ReviewTestBase {
         proposeSplit(MatchCase.SPLIT, "0", List.of(p), List.of(
                 new ProposedAllocation(p, inv1, new BigDecimal("60.00")), new ProposedAllocation(p, inv2, new BigDecimal("40.00"))));
 
-        PaymentDetail d = review.unlink(p, inv2, null, "rev");
+        PaymentDetail d = review.unlink(p, inv2, version(p), "rev");
         assertThat(d.status()).isEqualTo("PROPOSED");
         assertThat(d.proposal().allocations()).hasSize(1);
         assertThat(d.proposal().matchCase()).isEqualTo("OVERPAYMENT");
@@ -134,12 +134,12 @@ class ReviewLinkTest extends ReviewTestBase {
         long inv = invoice(c, "INV-1", "100.00", "INR");
         long p = payment("100.00", "INR", "Acme");
         propose(p, inv, "100.00", MatchCase.EXACT, "0");
-        PaymentDetail d = review.unlink(p, inv, null, "rev");
+        PaymentDetail d = review.unlink(p, inv, version(p), "rev");
         assertThat(d.status()).isEqualTo("NEW");
         assertThat(d.proposal()).isNull();
         assertThat(count("SELECT count(*) FROM proposal")).isZero();
         assertThat(count("SELECT count(*) FROM allocation")).isZero();
-        assertThat(refused(() -> review.unlink(p, inv, null, "rev")).status()).isEqualTo(409);
+        assertThat(refused(() -> review.unlink(p, inv, version(p), "rev")).status()).isEqualTo(409);
     }
 
     @Test
@@ -149,7 +149,7 @@ class ReviewLinkTest extends ReviewTestBase {
         long other = invoice(c, "INV-2", "100.00", "INR");
         long p = payment("100.00", "INR", "Acme");
         propose(p, inv, "100.00", MatchCase.EXACT, "0");
-        assertThat(refused(() -> review.unlink(p, other, null, "rev")).status()).isEqualTo(404);
+        assertThat(refused(() -> review.unlink(p, other, version(p), "rev")).status()).isEqualTo(404);
     }
 
     @Test
@@ -161,10 +161,10 @@ class ReviewLinkTest extends ReviewTestBase {
         long p2 = payment("40.00", "INR", "Acme");
         proposeSplit(MatchCase.MULTI_PAYMENT, "0", List.of(p1, p2), List.of(
                 new ProposedAllocation(p1, inv, new BigDecimal("60.00")), new ProposedAllocation(p2, inv, new BigDecimal("40.00"))));
-        ReviewException e = refused(() -> review.unlink(p1, inv, null, "rev"));
+        ReviewException e = refused(() -> review.unlink(p1, inv, version(p1), "rev"));
         assertThat(e.status()).isEqualTo(409);
         assertThat(e.getMessage()).contains("several payments");
-        assertThat(refused(() -> review.link(p1, link(other, "10.00"), "rev")).status()).isEqualTo(409);
+        assertThat(refused(() -> review.link(p1, link(p1, other, "10.00"), "rev")).status()).isEqualTo(409);
         assertThat(count("SELECT count(*) FROM allocation")).isEqualTo(2);
         assertThat(statusOf(p1)).isEqualTo("PROPOSED");
     }
@@ -178,7 +178,7 @@ class ReviewLinkTest extends ReviewTestBase {
         long proposal = propose(p, inv1, "60.00", MatchCase.OVERPAYMENT, "40.00");
         assertThat(jdbc.queryForObject("SELECT edited FROM proposal WHERE id = ?", Boolean.class, proposal)).isFalse();
 
-        review.link(p, link(inv2, "40.00"), "rev");
+        review.link(p, link(p, inv2, "40.00"), "rev");
         assertThat(jdbc.queryForObject("SELECT edited FROM proposal WHERE id = ?", Boolean.class, proposal)).isTrue();
 
         // the invoice remaining changes (another approval), the refresh run must not delete the reviewer's link
