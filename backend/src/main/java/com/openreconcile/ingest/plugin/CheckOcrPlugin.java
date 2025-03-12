@@ -180,7 +180,7 @@ public class CheckOcrPlugin implements FileTypePlugin {
             renderer.setSubsamplingAllowed(true);
             for (int i = 0; i < pages; i++) {
                 int pageNo = i + 1;
-                BufferedImage img = renderPage(doc, renderer, i, pageNo);
+                BufferedImage img = renderPage(doc, renderer, i, pageNo, RENDER_DPI, ImageType.GRAY);
                 payments.add(readPage(img, pageNo, hints, warnings, run));
                 img.flush();   // never hold more than one rendered page
             }
@@ -191,8 +191,12 @@ public class CheckOcrPlugin implements FileTypePlugin {
         }
     }
 
-    private static BufferedImage renderPage(PDDocument doc, PDFRenderer renderer, int index, int pageNo)
-            throws ParseException {
+    /**
+     * Renders one PDF page after the size limits were checked (page size at this DPI, embedded images). Shared
+     * with the review screen, which shows a check page at a lower DPI.
+     */
+    public static BufferedImage renderPage(PDDocument doc, PDFRenderer renderer, int index, int pageNo, int dpi,
+                                           ImageType type) throws ParseException {
         try {
             PDPage page = doc.getPage(index);
             PDRectangle box = page.getCropBox();
@@ -200,12 +204,12 @@ public class CheckOcrPlugin implements FileTypePlugin {
             double wPt = sideways ? box.getHeight() : box.getWidth();
             double hPt = sideways ? box.getWidth() : box.getHeight();
             try {
-                PageImages.checkSize(Math.round(wPt * RENDER_DPI / 72.0), Math.round(hPt * RENDER_DPI / 72.0), "page " + pageNo);
+                PageImages.checkSize(Math.round(wPt * dpi / 72.0), Math.round(hPt * dpi / 72.0), "page " + pageNo);
             } catch (OcrException e) {
                 throw new ParseException(e.getMessage());
             }
             checkEmbeddedImages(page.getResources(), pageNo, 0, new IdentityHashMap<>());
-            return renderer.renderImageWithDPI(index, RENDER_DPI, ImageType.GRAY);
+            return renderer.renderImageWithDPI(index, dpi, type);
         } catch (IOException | RuntimeException e) {
             throw new ParseException("page " + pageNo + " could not be rendered, the PDF may be corrupt", 0, e);
         } catch (OutOfMemoryError e) {
