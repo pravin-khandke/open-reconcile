@@ -161,7 +161,9 @@ class ReviewDecisions {
             jdbc.update("UPDATE payment SET status = 'APPROVED', approved_by = ?, approved_at = now(), version = version + 1 WHERE id = ?",
                     actor, p.id());
         }
-        jdbc.update("UPDATE proposal SET confirmed_at = now(), confirmed_by = ? WHERE id = ?", actor, proposalId);
+        // a confirmed proposal competes with nobody any more
+        jdbc.update("UPDATE proposal SET confirmed_at = now(), confirmed_by = ?, contested = false,"
+                + " evidence = regexp_replace(evidence, '(^|\\n)contested: [^\\n]*', '', 'g') WHERE id = ?", actor, proposalId);
         store.refreshContested(perInvoice.keySet());
 
         for (PaymentRow p : g.payments().values()) {
@@ -179,7 +181,7 @@ class ReviewDecisions {
             data.audit(actor, "REVIEW_APPROVE", p.id(), d);
         }
         for (Map<String, Object> c : invoiceChanges.values()) {
-            data.auditInvoice(actor, "REVIEW_APPROVE", (Long) c.get("invoiceId"),
+            data.auditInvoice(actor, "REVIEW_INVOICE_REMAINING", (Long) c.get("invoiceId"),
                     Map.of("remaining", c.get("remaining"), "payment", id));
         }
     }
@@ -259,7 +261,7 @@ class ReviewDecisions {
             data.audit(actor, "REVIEW_REOPEN", p.id(), d);
         }
         for (Map<String, Object> c : invoiceChanges.values()) {
-            data.auditInvoice(actor, "REVIEW_REOPEN", (Long) c.get("invoiceId"), Map.of("remaining", c.get("remaining"), "payment", id));
+            data.auditInvoice(actor, "REVIEW_INVOICE_REMAINING", (Long) c.get("invoiceId"), Map.of("remaining", c.get("remaining"), "payment", id));
         }
     }
 
