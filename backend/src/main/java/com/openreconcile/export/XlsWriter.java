@@ -122,6 +122,7 @@ final class XlsWriter {
     /** At most 31 characters, none of the characters Excel forbids, never blank. */
     static String sheetName(String profileName) {
         String s = profileName == null ? "" : profileName.replaceAll("[\\p{Cntrl}]", " ").trim();
+        if (s.isEmpty()) return "Export";
         s = WorkbookUtil.createSafeSheetName(s.replaceAll("\\s+", "-"));
         s = s.replaceAll("^'+|'+$", "");
         if (s.length() > 31) s = s.substring(0, 31);
