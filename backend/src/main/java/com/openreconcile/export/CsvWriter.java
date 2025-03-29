@@ -40,7 +40,7 @@ final class CsvWriter {
         }
         char delimiter = p.getDelimiter().charAt(0);
         List<ColumnSpec> cols = p.getColumns();
-        DateTimeFormatter dates = DateTimeFormatter.ofPattern(p.getDateFormat());
+        DateTimeFormatter dates = DateTimeFormatter.ofPattern(p.getDateFormat(), java.util.Locale.ROOT);
         char decimal = p.getDecimalSeparator().charAt(0);
         BufferedWriter w = new BufferedWriter(new OutputStreamWriter(out, charset), 1 << 16);
         if (p.isHeader()) {
