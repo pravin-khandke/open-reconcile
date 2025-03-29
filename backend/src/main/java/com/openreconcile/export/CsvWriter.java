@@ -72,9 +72,12 @@ final class CsvWriter {
         for (int i = 0; i < cells.size(); i++) {
             String s = cells.get(i);
             if (!check.canEncode(s)) {
-                throw ExportException.unprocessable("UNREPRESENTABLE_CHARACTER", where + " has a character that "
-                        + charset.name() + " cannot represent, so the file would be corrupted. Use a profile with encoding UTF-8"
-                        + " or correct the value.");
+                boolean unicode = charset.equals(StandardCharsets.UTF_8) || charset.equals(StandardCharsets.UTF_16LE);
+                throw ExportException.unprocessable("UNREPRESENTABLE_CHARACTER", unicode
+                        ? where + " has an invalid character (for example an unpaired surrogate) that " + charset.name()
+                                + " cannot encode. Correct the value."
+                        : where + " has a character that " + charset.name() + " cannot represent, so the file would be corrupted."
+                                + " Use a profile with encoding UTF-8 or correct the value.");
             }
             if (i > 0) w.write(delimiter);
             w.write(quote(s, delimiter));

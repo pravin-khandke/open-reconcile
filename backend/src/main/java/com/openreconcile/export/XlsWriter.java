@@ -27,8 +27,8 @@ import org.apache.poi.xssf.streaming.SXSSFWorkbook;
  * <p>Dates are real date cells whose number format is the profile's date format translated to Excel (y, M and d
  * become y, m and d). Amounts are numeric cells with the format {@code 0.00##}. A number with more than 15
  * significant digits would be rounded by Excel's doubles, so it is written as exact text instead. Currency and
- * the other text fields are text cells with a leading single quote when they start with = + - @ tab or CR
- * (formula injection). Delimiter, encoding and decimal separator do not apply to Excel files.
+ * the other text fields are text cells. Text starting with = + - @ tab or CR (formula injection) keeps its
+ * original value and gets the quote prefix cell style, so Excel shows it as text and never evaluates it. Delimiter, encoding and decimal separator do not apply to Excel files.
  *
  * <p>XLS holds at most 65,536 rows. More than {@value #XLS_MAX_ROWS} data rows fail with a message that suggests XLSX.
  */
@@ -66,6 +66,8 @@ final class XlsWriter {
         dateStyle.setDataFormat(helper.createDataFormat().getFormat(excelDateFormat(p.getDateFormat())));
         CellStyle amountStyle = wb.createCellStyle();
         amountStyle.setDataFormat(helper.createDataFormat().getFormat("0.00##"));
+        CellStyle quoteStyle = wb.createCellStyle();
+        quoteStyle.setQuotePrefixed(true);
         CellStyle headerStyle = wb.createCellStyle();
         Font bold = wb.createFont();
         bold.setBold(true);
@@ -86,8 +88,9 @@ final class XlsWriter {
             Row h = sheet.createRow(r++);
             for (int i = 0; i < cols.size(); i++) {
                 Cell c = h.createCell(i);
-                c.setCellValue(Cells.safeText(cols.get(i).label()));
-                c.setCellStyle(headerStyle);
+                String label = cols.get(i).label();
+                c.setCellValue(label);
+                c.setCellStyle(Cells.risky(label) ? quoteStyle : headerStyle);
             }
         }
         for (ExportRow row : rows) {
@@ -108,7 +111,9 @@ final class XlsWriter {
                         c.setCellStyle(amountStyle);
                     }
                 } else {
-                    c.setCellValue(Cells.safeText((String) v));
+                    String t = (String) v;
+                    c.setCellValue(t);
+                    if (Cells.risky(t)) c.setCellStyle(quoteStyle);
                 }
             }
         }

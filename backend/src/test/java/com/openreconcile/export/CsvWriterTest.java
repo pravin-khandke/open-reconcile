@@ -150,4 +150,12 @@ class CsvWriterTest {
                     .hasMessageContaining("UTF-8");
         }
     }
+
+    @Test
+    void an_unencodable_character_in_a_unicode_profile_does_not_suggest_utf8() {
+        OutputProfile p = csv("PAYER", "Who");
+        assertThatThrownBy(() -> bytes(p, List.of(row(7, "lone\uD800surrogate", "1"))))
+                .isInstanceOf(ExportException.class).hasMessageContaining("payment 7").hasMessageContaining("UTF-8")
+                .hasMessageContaining("invalid").hasMessageNotContaining("Use a profile");
+    }
 }

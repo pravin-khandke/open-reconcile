@@ -59,10 +59,14 @@ class XlsWriterTest {
         OutputProfile p = profile(f, "PAYER", "=Who", "APPLIED_AMOUNT", "Amt");
         try (Workbook wb = write(p, List.of(row(1, "=HYPERLINK(\"http://x\",\"y\")", "-2"), row(2, "-2+3", "3")))) {
             Sheet s = wb.getSheetAt(0);
-            assertThat(s.getRow(0).getCell(0).getStringCellValue()).isEqualTo("'=Who");
+            assertThat(s.getRow(0).getCell(0).getStringCellValue()).isEqualTo("=Who");
+            assertThat(s.getRow(0).getCell(0).getCellStyle().getQuotePrefixed()).isTrue();
             assertThat(s.getRow(1).getCell(0).getCellType()).isEqualTo(CellType.STRING);
-            assertThat(s.getRow(1).getCell(0).getStringCellValue()).isEqualTo("'=HYPERLINK(\"http://x\",\"y\")");
-            assertThat(s.getRow(2).getCell(0).getStringCellValue()).isEqualTo("'-2+3");
+            assertThat(s.getRow(1).getCell(0).getStringCellValue()).isEqualTo("=HYPERLINK(\"http://x\",\"y\")");
+            assertThat(s.getRow(1).getCell(0).getCellStyle().getQuotePrefixed()).isTrue();
+            assertThat(s.getRow(2).getCell(0).getStringCellValue()).isEqualTo("-2+3");
+            assertThat(s.getRow(2).getCell(0).getCellStyle().getQuotePrefixed()).isTrue();
+            assertThat(s.getRow(1).getCell(1).getCellStyle().getQuotePrefixed()).isFalse();
             assertThat(s.getRow(1).getCell(1).getNumericCellValue()).isEqualTo(-2.0);
         }
     }
