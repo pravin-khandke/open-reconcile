@@ -359,7 +359,7 @@ class ExportServiceTest extends ExportTestBase {
         int payments = 0;
         int nonEmpty = 0;
         for (Future<ExportResult> f : fs) {
-            ExportResult r = f.get();
+            ExportResult r = f.get(60, java.util.concurrent.TimeUnit.SECONDS);
             rows += r.rows();
             payments += r.payments();
             if (!r.isEmpty()) nonEmpty++;
@@ -398,7 +398,7 @@ class ExportServiceTest extends ExportTestBase {
     }
 
     @Test
-    void the_50000_row_xlsx_export_streams_and_completes() throws Exception {
+    void the_50000_row_xlsx_export_streams_and_completes(@org.junit.jupiter.api.io.TempDir Path stats) throws Exception {
         long cust = customer("C", "Bulk");
         long inv = invoice(cust, "BULK", "1");
         jdbc.update("INSERT INTO payment(source, amount, currency, date, payer, reference, status, return_entry, proposable)"
@@ -416,7 +416,7 @@ class ExportServiceTest extends ExportTestBase {
         assertThat(count("SELECT count(*) FROM payment WHERE status = 'EXPORTED'")).isEqualTo(50_000);
         assertThat(ms).as("export of 50,000 rows in ms").isLessThan(120_000);
         assertThat(Files.size(r.file())).isGreaterThan(100_000);
-        Files.writeString(Path.of("target", "export-50k.txt"), "rows=50000 ms=" + ms + " heapDeltaMb=" + usedMb + " bytes=" + Files.size(r.file()) + "\n");
+        Files.writeString(stats.resolve("export-50k.txt"), "rows=50000 ms=" + ms + " heapDeltaMb=" + usedMb + " bytes=" + Files.size(r.file()) + "\n");
         try (Workbook wb = WorkbookFactory.create(r.file().toFile())) {
             assertThat(wb.getSheetAt(0).getLastRowNum()).isEqualTo(50_000);
         }

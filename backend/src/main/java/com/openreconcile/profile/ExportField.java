@@ -29,9 +29,6 @@ public enum ExportField {
 
     public Kind kind() { return kind; }
 
-    /** True for cells that are text: only these are protected against spreadsheet formula injection. */
-    public boolean isText() { return kind == Kind.TEXT; }
-
     /** Where the value comes from, for documentation and the admin screen. */
     public String source() { return source; }
 }

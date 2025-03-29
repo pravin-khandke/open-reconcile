@@ -10,10 +10,20 @@ import com.openreconcile.profile.OutputProfileService;
 import com.openreconcile.profile.ProfileFormat;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
-import java.nio.file.Files;
+import java.nio.channels.FileChannel;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFilePermission;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
@@ -42,29 +52,36 @@ import org.springframework.transaction.support.TransactionTemplate;
  * not a row. A payment cannot be approved without allocations (approve refuses it), and one without a CONFIRMED
  * allocation is not picked.
  *
- * <p><b>One transaction.</b> The payment rows are locked {@code ORDER BY id FOR UPDATE} and the APPROVED check is
- * part of the same statement, so it is verified under the lock: a concurrent export waits, then no longer sees
- * the payments (they are EXPORTED) and returns an empty result. Then the batch row is inserted, the file is
- * written to a hidden temp file in the outbound folder (fsync), the payments are set to EXPORTED (version + 1,
- * exported_at, exported_by), the batch rows and the audit entry are written and, as the last step before the
- * commit, the temp file is moved to its final name atomically, so the ERP never sees a partial file. Export never
- * changes invoices, so the lock order of the review (payments ascending, then invoices ascending) still holds.
+ * <p><b>Publish after commit.</b> The file becomes visible to the ERP only after the database commit, so a file the
+ * ERP read always belongs to a committed batch. Steps: (1) in one transaction the payment rows are locked
+ * {@code ORDER BY id FOR UPDATE} and the APPROVED check is part of the same statement, so it is verified under the
+ * lock: a concurrent export waits, then no longer sees those payments and returns an empty result. (2) The batch row is
+ * inserted ({@code published=false}, with the temp file name), the file is written to a hidden {@code .export-N.tmp}
+ * in the outbound folder, fsynced and given the OUTBOUND_FILE_MODE permissions. (3) The payments are set to EXPORTED
+ * (version + 1, exported_at, exported_by) and the batch payments and the audit entry are written. (4) Commit.
+ * (5) After the commit the temp file is renamed atomically to its final name, the folder is fsynced and the batch is
+ * marked {@code published=true}. Export never changes invoices, so the lock order of the review (payments
+ * ascending, then invoices ascending) still holds.
  *
- * <p><b>Failure.</b> Any failure before the commit rolls the database back and deletes the temp file. If the
- * commit itself fails after the move (the narrow window where the final file exists but the batch does not), the
- * file is deleted again. A crash of the JVM in exactly that window can leave a file without a batch: the batch id
- * in the file name is then not in {@code export_batch} and the payments are still APPROVED, so a new export
- * writes a new file. The ERP pickup must ignore names starting with a dot and ending in {@code .tmp}.
+ * <p><b>Failure.</b> If the transaction rolls back the temp file is deleted and nothing else exists. A final file is
+ * never deleted by the export: after the commit its outcome is certain, or the temp file is kept when it is not
+ * (a commit error is checked against the batch table first). If the rename after the commit fails, the payments stay
+ * EXPORTED, the batch stays {@code published=false}, the temp file stays and the caller gets a 500
+ * PUBLISH_FAILED that names the batch. {@link #reconcile} (run at startup and callable) publishes such batches and
+ * deletes orphan temp files (no unpublished batch refers to them, older than the given age). The ERP pickup must
+ * ignore names starting with a dot. A JVM crash between the commit and the rename is repaired by the startup run.
  *
- * <p><b>Re-export</b> writes the rows of an earlier batch again to a new file with the given profile. Statuses and
- * versions do not change (EXPORTED payments cannot be reopened, so the CONFIRMED allocations are the same). The
- * audit entry carries {@code reExport=true} and the original batch id.
+ * <p><b>Re-export</b> writes the rows of an earlier batch again to a new file with the given profile (the batch's own
+ * profile when none is given). Statuses and versions do not change (EXPORTED payments cannot be reopened, so the
+ * CONFIRMED allocations are the same). The audit entry carries {@code reExport=true} and the original batch id.
  */
 @Service
 public class ExportService {
     private static final Logger log = LoggerFactory.getLogger(ExportService.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+    private static final Pattern TEMP_NAME = Pattern.compile("\\.export-[A-Za-z0-9_]+\\.tmp");
+    private static final Duration STARTUP_MIN_AGE = Duration.ofMinutes(5);
 
     private static final String ROWS_SQL = "SELECT p.id, p.date, coalesce(nullif(btrim(p.reference), ''), nullif(btrim(p.utr), ''),"
             + " nullif(btrim(p.cheque_no), '')) AS ref, p.payer, c.external_ref, c.name AS customer_name, i.number,"
@@ -80,6 +97,10 @@ public class ExportService {
     private final OutputProfileService profiles;
     private final AuditService audit;
 
+    /** Test seams: run as the last step inside the transaction (before the commit) and right before the rename. */
+    private volatile Consumer<Path> beforeCommitHook;
+    private volatile Consumer<Path> beforePublishHook;
+
     public ExportService(JdbcTemplate jdbc, PlatformTransactionManager tm, SettingsService settings,
                          OutputProfileService profiles, AuditService audit) {
         this.jdbc = jdbc;
@@ -89,16 +110,31 @@ public class ExportService {
         this.audit = audit;
     }
 
+    void setBeforeCommitHook(Consumer<Path> hook) { this.beforeCommitHook = hook; }
+
+    void setBeforePublishHook(Consumer<Path> hook) { this.beforePublishHook = hook; }
+
     /** Exports every APPROVED payment with the given profile. {@code actor} is the user name for the audit. */
     public ExportResult export(Long outputProfileId, String actor) {
         return run(outputProfileId, null, actor);
     }
 
-    /** Writes the rows of an earlier batch again to a new file. 404 when the batch does not exist. */
+    /**
+     * Writes the rows of an earlier batch again to a new file. 404 when the batch does not exist. A null profile id
+     * means the profile of that batch.
+     */
     public ExportResult reExport(Long outputProfileId, Long batchId, String actor) {
         if (batchId == null) throw ExportException.badRequest("batch id is required");
-        return run(outputProfileId, batchId, actor);
+        Long profileId = outputProfileId;
+        if (profileId == null) {
+            List<Long> l = jdbc.queryForList("SELECT profile_id FROM export_batch WHERE id = ?", Long.class, batchId);
+            if (l.isEmpty()) throw ExportException.notFound("the export batch does not exist");
+            profileId = l.get(0);
+        }
+        return run(profileId, batchId, actor);
     }
+
+    private record Pending(long batchId, String tempName, String finalName, int rows, int payments, String message) {}
 
     private ExportResult run(Long profileId, Long reExportOf, String actor) {
         OutputProfile profile = profileId == null ? null : profiles.findById(profileId).orElse(null);
@@ -110,77 +146,199 @@ public class ExportService {
         }
         Path dir = outboundDir();
         AtomicReference<Path> tmp = new AtomicReference<>();
-        AtomicReference<Path> target = new AtomicReference<>();
+        Pending pending;
         try {
-            return tx.execute(st -> inTransaction(profile, reExportOf, actor, dir, tmp, target));
+            pending = tx.execute(st -> inTransaction(profile, reExportOf, actor, dir, tmp));
         } catch (RuntimeException e) {
-            deleteQuietly(tmp.get());
-            deleteQuietly(target.get());
+            cleanUpAfterFailure(tmp.get());
             if (e instanceof ExportException ee) throw ee;
             log.error("export failed and was rolled back", e);
             throw ExportException.failed("the export failed and was rolled back: no payment was marked exported and no file was left", e);
         }
+        if (pending == null) return ExportResult.empty("there are no approved payments to export");
+        Path target = dir.resolve(pending.finalName());
+        publish(dir, pending.batchId(), pending.tempName(), pending.finalName());
+        return new ExportResult(target, pending.batchId(), pending.rows(), pending.payments(), pending.message());
     }
 
-    private ExportResult inTransaction(OutputProfile profile, Long reExportOf, String actor, Path dir,
-                                       AtomicReference<Path> tmpRef, AtomicReference<Path> targetRef) {
+    private Pending inTransaction(OutputProfile profile, Long reExportOf, String actor, Path dir, AtomicReference<Path> tmpRef) {
         List<Long> ids = reExportOf == null ? lockApproved() : lockBatchPayments(reExportOf);
-        if (ids.isEmpty()) return ExportResult.empty("there are no approved payments to export");
+        if (ids.isEmpty()) return null;
         List<ExportRow> rows = loadRows(ids);
-        if (rows.isEmpty()) return ExportResult.empty("there are no approved payments to export");
+        if (rows.isEmpty()) return null;
 
         long batchId = jdbc.queryForObject("INSERT INTO export_batch(profile_id, file_name, row_count, payment_count, created_by, re_export,"
-                + " source_batch_id) VALUES (?, '', ?, ?, ?, ?, ?) RETURNING id", Long.class,
+                + " source_batch_id, published) VALUES (?, '', ?, ?, ?, ?, ?, FALSE) RETURNING id", Long.class,
                 profile.getId(), rows.size(), ids.size(), actor, reExportOf != null, reExportOf);
-        String fileName = slug(profile.getName()) + "_" + LocalDateTime.now(ZoneOffset.UTC).format(STAMP) + "_" + batchId
+        String finalName = slug(profile.getName()) + "_" + LocalDateTime.now(ZoneOffset.UTC).format(STAMP) + "_" + batchId
                 + "." + profile.getFormat().name().toLowerCase(Locale.ROOT);
-        Path target = dir.resolve(fileName);
-        if (!target.getParent().equals(dir)) throw ExportException.failed("the file name is not valid", null);
+        if (!dir.resolve(finalName).getParent().equals(dir)) throw ExportException.failed("the file name is not valid", null);
         try {
             Path tmp = Files.createTempFile(dir, ".export-", ".tmp");
             tmpRef.set(tmp);
+            applyMode(tmp);
             try (FileOutputStream fos = new FileOutputStream(tmp.toFile())) {
-                OutputStream out = fos;
-                if (profile.getFormat() == ProfileFormat.CSV) CsvWriter.write(profile, rows, out);
-                else XlsWriter.write(profile, rows, out);
+                if (profile.getFormat() == ProfileFormat.CSV) CsvWriter.write(profile, rows, fos);
+                else XlsWriter.write(profile, rows, fos);
                 fos.flush();
                 fos.getFD().sync();
             }
-            jdbc.update("UPDATE export_batch SET file_name = ? WHERE id = ?", fileName, batchId);
-            if (reExportOf == null) {
-                int n = jdbc.update("UPDATE payment SET status = 'EXPORTED', exported_at = now(), exported_by = ?, version = version + 1"
-                        + " WHERE id = ANY(?) AND status = 'APPROVED'", ps -> {
-                            ps.setString(1, actor);
-                            ps.setArray(2, ps.getConnection().createArrayOf("bigint", ids.toArray()));
-                        });
-                if (n != ids.size()) throw ExportException.failed("a payment changed during the export, nothing was exported", null);
-            }
-            jdbc.update("INSERT INTO export_batch_payment(batch_id, payment_id) SELECT ?, unnest(?)", ps -> {
-                ps.setLong(1, batchId);
-                ps.setArray(2, ps.getConnection().createArrayOf("bigint", ids.toArray()));
-            });
-            Map<String, Object> d = new LinkedHashMap<>();
-            d.put("batchId", batchId);
-            d.put("profileId", profile.getId());
-            d.put("file", fileName);
-            d.put("rows", rows.size());
-            d.put("payments", ids.size());
-            d.put("reExport", reExportOf != null);
-            d.put("originalBatchId", reExportOf);
-            audit.record(actor, "EXPORT", "export_batch", String.valueOf(batchId), json(d));
-            // last step before the commit: the file appears under its final name in one atomic move
-            targetRef.set(target);
-            try {
-                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                throw ExportException.failed("the outbound folder does not support atomic moves", e);
-            }
-            tmpRef.set(null);
+            jdbc.update("UPDATE export_batch SET file_name = ?, temp_file_name = ? WHERE id = ?", finalName, tmp.getFileName().toString(), batchId);
         } catch (IOException e) {
             throw ExportException.failed("the export file could not be written to the outbound folder", e);
         }
-        return new ExportResult(target, batchId, rows.size(), ids.size(),
+        if (reExportOf == null) {
+            int n = jdbc.update("UPDATE payment SET status = 'EXPORTED', exported_at = now(), exported_by = ?, version = version + 1"
+                    + " WHERE id = ANY(?) AND status = 'APPROVED'", ps -> {
+                        ps.setString(1, actor);
+                        ps.setArray(2, ps.getConnection().createArrayOf("bigint", ids.toArray()));
+                    });
+            if (n != ids.size()) throw ExportException.failed("a payment changed during the export, nothing was exported", null);
+        }
+        jdbc.update("INSERT INTO export_batch_payment(batch_id, payment_id) SELECT ?, unnest(?)", ps -> {
+            ps.setLong(1, batchId);
+            ps.setArray(2, ps.getConnection().createArrayOf("bigint", ids.toArray()));
+        });
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("batchId", batchId);
+        d.put("profileId", profile.getId());
+        d.put("file", finalName);
+        d.put("rows", rows.size());
+        d.put("payments", ids.size());
+        d.put("reExport", reExportOf != null);
+        d.put("originalBatchId", reExportOf);
+        audit.record(actor, "EXPORT", "export_batch", String.valueOf(batchId), json(d));
+        Consumer<Path> hook = beforeCommitHook;
+        if (hook != null) hook.accept(dir);
+        return new Pending(batchId, tmpRef.get().getFileName().toString(), finalName, rows.size(), ids.size(),
                 (reExportOf == null ? "exported " : "re-exported ") + rows.size() + " rows for " + ids.size() + " payments");
+    }
+
+    /** Rename the committed batch's temp file to its final name, fsync the folder and mark the batch published. */
+    private void publish(Path dir, long batchId, String tempName, String finalName) {
+        Path tmp = dir.resolve(tempName);
+        Path target = dir.resolve(finalName);
+        try {
+            Consumer<Path> hook = beforePublishHook;
+            if (hook != null) hook.accept(target);
+            moveAtomically(tmp, target);
+            syncDirectory(dir);
+            jdbc.update("UPDATE export_batch SET published = TRUE, temp_file_name = NULL WHERE id = ?", batchId);
+        } catch (IOException | RuntimeException e) {
+            log.error("batch {} is committed but its file could not be published", batchId, e);
+            throw new ExportException(500, "PUBLISH_FAILED", "the export was saved as batch " + batchId + " and its payments are EXPORTED,"
+                    + " but the file could not be put in the outbound folder. Fix the folder and re-export batch " + batchId
+                    + ". The file is also published again automatically when the application starts.", e);
+        }
+    }
+
+    private static void moveAtomically(Path from, Path to) throws IOException {
+        try {
+            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+        } catch (NoSuchFileException e) {
+            // another publisher (the startup reconciler) was faster: fine when the final file is there
+            if (!Files.exists(to)) throw e;
+        }
+    }
+
+    private static void syncDirectory(Path dir) {
+        try (FileChannel ch = FileChannel.open(dir, StandardOpenOption.READ)) {
+            ch.force(true);
+        } catch (IOException | RuntimeException e) {
+            log.debug("directory fsync is not supported here: {}", e.toString());
+        }
+    }
+
+    /** The temp file of a failed transaction is deleted unless the batch turns out to be committed (or we cannot tell). */
+    private void cleanUpAfterFailure(Path tmp) {
+        if (tmp == null) return;
+        try {
+            Integer n = jdbc.queryForObject("SELECT count(*) FROM export_batch WHERE temp_file_name = ?", Integer.class, tmp.getFileName().toString());
+            if (n != null && n > 0) return;
+        } catch (RuntimeException e) {
+            log.warn("could not tell if the export was committed, the temp file is kept for the reconciler: {}", e.toString());
+            return;
+        }
+        deleteQuietly(tmp);
+    }
+
+    /** Applies OUTBOUND_FILE_MODE where the file system has POSIX permissions. */
+    private void applyMode(Path file) {
+        try {
+            int mode = Integer.parseInt(settings.get(SettingKey.OUTBOUND_FILE_MODE), 8);
+            Set<PosixFilePermission> perms = EnumSet.noneOf(PosixFilePermission.class);
+            PosixFilePermission[] order = {PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE,
+                PosixFilePermission.GROUP_READ, PosixFilePermission.GROUP_WRITE, PosixFilePermission.GROUP_EXECUTE,
+                PosixFilePermission.OTHERS_READ, PosixFilePermission.OTHERS_WRITE, PosixFilePermission.OTHERS_EXECUTE};
+            for (int i = 0; i < 9; i++) if ((mode & (1 << (8 - i))) != 0) perms.add(order[i]);
+            Files.setPosixFilePermissions(file, perms);
+        } catch (UnsupportedOperationException e) {
+            log.warn("OUTBOUND_FILE_MODE is not applied: this file system has no POSIX permissions");
+        } catch (IOException | RuntimeException e) {
+            log.warn("OUTBOUND_FILE_MODE could not be applied: {}", e.toString());
+        }
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    void reconcileAtStartup() {
+        try {
+            reconcile(STARTUP_MIN_AGE);
+        } catch (RuntimeException e) {
+            log.warn("export reconciliation at startup failed: {}", e.toString());
+        }
+    }
+
+    /**
+     * Repairs after a crash or a failed rename: committed batches that are not published yet get their temp file
+     * renamed to the final name (and are marked published), and temp files that no unpublished batch refers to and
+     * that are older than {@code minAge} are deleted. Never deletes a referenced temp file or a final file.
+     *
+     * @return the number of batches published
+     */
+    public int reconcile(Duration minAge) {
+        Path dir;
+        try {
+            String raw = settings.get(SettingKey.OUTBOUND_PATH);
+            if (SettingKey.OUTBOUND_PATH.validate(raw) != null) return 0;
+            dir = Paths.get(raw).normalize();
+            if (!Files.isDirectory(dir)) return 0;
+            dir = dir.toRealPath();
+        } catch (IOException | RuntimeException e) {
+            return 0;
+        }
+        int published = 0;
+        Set<String> referenced = new HashSet<>();
+        for (Map<String, Object> b : jdbc.queryForList("SELECT id, file_name, temp_file_name FROM export_batch WHERE NOT published")) {
+            long id = ((Number) b.get("id")).longValue();
+            String tempName = (String) b.get("temp_file_name");
+            String finalName = (String) b.get("file_name");
+            if (tempName != null) referenced.add(tempName);
+            try {
+                boolean tmpThere = tempName != null && Files.exists(dir.resolve(tempName));
+                if (tmpThere) {
+                    moveAtomically(dir.resolve(tempName), dir.resolve(finalName));
+                    syncDirectory(dir);
+                } else if (!Files.exists(dir.resolve(finalName))) {
+                    log.warn("batch {} is not published and its file is gone: re-export it", id);
+                    continue;
+                }
+                jdbc.update("UPDATE export_batch SET published = TRUE, temp_file_name = NULL WHERE id = ?", id);
+                published++;
+            } catch (IOException | RuntimeException e) {
+                log.warn("batch {} could not be published yet: {}", id, e.toString());
+            }
+        }
+        try (var s = Files.list(dir)) {
+            for (Path f : s.toList()) {
+                String name = f.getFileName().toString();
+                if (!TEMP_NAME.matcher(name).matches() || referenced.contains(name) || !Files.isRegularFile(f)) continue;
+                if (Instant.now().minus(minAge).isBefore(Files.getLastModifiedTime(f).toInstant())) continue;
+                deleteQuietly(f);
+            }
+        } catch (IOException | RuntimeException e) {
+            log.warn("could not clean the outbound folder: {}", e.toString());
+        }
+        return published;
     }
 
     /** APPROVED payments that have a CONFIRMED allocation, locked ascending. The status is checked under the lock. */
