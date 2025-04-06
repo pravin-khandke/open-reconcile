@@ -25,6 +25,8 @@ public class ExportController {
 
     public record ExportRequest(Long outputProfileId) {}
 
+    public record ReExportRequest(Long outputProfileId, Boolean force) {}
+
     private final ExportService service;
 
     ExportController(ExportService service) {
@@ -46,21 +48,22 @@ public class ExportController {
 
     /**
      * Writes the rows of an earlier batch again to a new file: the recovery path when a file was lost or could not
-     * be published. The body is optional: {@code {"outputProfileId": n}} picks another profile, the batch's own is
-     * the default. Statuses do not change.
+     * be published. The body is optional: {@code {"outputProfileId": n, "force": true}}. The profile defaults to the batch's own.
+     * {@code force} is only needed to regenerate an unpublished batch whose files are both missing (409 otherwise). Statuses do not change.
      */
     @PostMapping("/batches/{id}/re-export")
     @RequireAjaxHeader(multipart = false)
     public Map<String, Object> reExport(@PathVariable("id") long id, @RequestBody(required = false) JsonNode body, Authentication auth) {
-        ExportRequest req = null;
+        ReExportRequest req = null;
         if (body != null && !body.isNull()) {
             try {
-                req = STRICT.treeToValue(body, ExportRequest.class);
+                req = STRICT.treeToValue(body, ReExportRequest.class);
             } catch (JsonProcessingException | IllegalArgumentException e) {
                 throw ExportException.badRequest("the request body has unknown or mistyped fields");
             }
         }
-        return summary(service.reExport(req == null ? null : req.outputProfileId(), id, auth.getName()));
+        boolean force = req != null && Boolean.TRUE.equals(req.force());
+        return summary(service.reExport(req == null ? null : req.outputProfileId(), id, force, auth.getName()));
     }
 
     private static Map<String, Object> summary(ExportResult r) {

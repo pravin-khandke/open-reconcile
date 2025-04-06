@@ -137,4 +137,22 @@ class ExportControllerTest extends ExportTestBase {
         assertThat(statusOf(p)).isEqualTo("EXPORTED");
         assertThat(files()).hasSize(3);
     }
+
+    @Test
+    void regenerating_an_unpublished_batch_with_both_files_missing_needs_force() throws Exception {
+        approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        ExportResult r = export.export(prof.getId(), "boss");
+        jdbc.update("UPDATE export_batch SET published = FALSE, temp_file_name = NULL WHERE id = ?", r.batchId());
+        java.nio.file.Files.delete(r.file());
+        String url = "/api/export/batches/" + r.batchId() + "/re-export";
+        mvc.perform(post(url).session(admin).header("X-Requested-With", "XMLHttpRequest")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("FILE_MAYBE_DELIVERED")).andExpect(content().string(not(containsString(out.toString()))));
+        assertThat(files()).isEmpty();
+        mvc.perform(post(url).session(admin).header("X-Requested-With", "XMLHttpRequest").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"force\":true}")).andExpect(status().isOk()).andExpect(jsonPath("$.batchId").value(r.batchId()))
+                .andExpect(jsonPath("$.fileName").value(r.fileName()));
+        assertThat(files()).hasSize(1);
+        assertThat(count("SELECT count(*) FROM export_batch")).isEqualTo(1);
+    }
 }

@@ -12,6 +12,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.channels.FileChannel;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
@@ -72,9 +74,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * deletes orphan temp files (no unpublished batch refers to them, older than the given age). The ERP pickup must
  * ignore names starting with a dot. A JVM crash between the commit and the rename is repaired by the startup run.
  *
- * <p><b>Re-export</b> writes the rows of an earlier batch again to a new file with the given profile (the batch's own
- * profile when none is given). Statuses and versions do not change (EXPORTED payments cannot be reopened, so the
+ * <p><b>Re-export</b> of a published batch writes its rows again to a new file as a new batch with the given profile (the
+ * batch's own when none is given). Statuses and versions do not change (EXPORTED payments cannot be reopened, so the
  * CONFIRMED allocations are the same). The audit entry carries {@code reExport=true} and the original batch id.
+ * Re-export of an unpublished batch finishes that batch in place (see {@link #reExport(Long, Long, boolean, String)}).
  */
 @Service
 public class ExportService {
@@ -123,41 +126,70 @@ public class ExportService {
         return run(outputProfileId, null, actor);
     }
 
-    /**
-     * Writes the rows of an earlier batch again to a new file. 404 when the batch does not exist. A null profile id
-     * means the profile of that batch.
-     */
+    /** Same as {@link #reExport(Long, Long, boolean, String)} without force. */
     public ExportResult reExport(Long outputProfileId, Long batchId, String actor) {
+        return reExport(outputProfileId, batchId, false, actor);
+    }
+
+    /**
+     * Re-export of a batch. 404 when the batch does not exist.
+     *
+     * <p>A <b>published</b> batch is written again to a new file as a new batch (re_export=true, source batch set), with
+     * the given profile or the batch's own. An <b>unpublished</b> batch (committed, file never delivered under its final
+     * name) is finished in place and never gets a second batch or a second file: its own temp file is published, or, if
+     * the final file is already there, only the flag is set. When both files are missing nobody can tell whether the file
+     * was never published or was published and taken by the ERP, so this needs {@code force=true} (409 otherwise); then
+     * the file is regenerated into the same batch with the same final name. That case needs the batch's own profile
+     * (a different {@code outputProfileId} is a 409) and a profile whose format still matches the file extension.
+     */
+    public ExportResult reExport(Long outputProfileId, Long batchId, boolean force, String actor) {
         if (batchId == null) throw ExportException.badRequest("batch id is required");
         List<Map<String, Object>> found = jdbc.queryForList("SELECT profile_id, published FROM export_batch WHERE id = ?", batchId);
         if (found.isEmpty()) throw ExportException.notFound("the export batch does not exist");
-        if (!(Boolean) found.get(0).get("published")) return recover(batchId, actor);
+        if (!(Boolean) found.get(0).get("published")) return recover(outputProfileId, batchId, force, actor);
         Long profileId = outputProfileId != null ? outputProfileId : ((Number) found.get(0).get("profile_id")).longValue();
         return run(profileId, batchId, actor);
     }
 
-    /**
-     * Re-export of a batch that was committed but never published: that same batch is finished (its own temp file
-     * is renamed, or, when the temp file is gone, the file is written again from the CONFIRMED allocations into the
-     * same batch). No new batch and no second file: the ERP must see this payment set once.
-     */
-    private ExportResult recover(long batchId, String actor) {
+    /** Finishes a committed but unpublished batch in place, see {@link #reExport(Long, Long, boolean, String)}. */
+    private ExportResult recover(Long requestedProfile, long batchId, boolean force, String actor) {
         Path dir = outboundDir();
         Map<String, Object> b = jdbc.queryForMap("SELECT profile_id, file_name, temp_file_name, row_count, payment_count FROM export_batch WHERE id = ?", batchId);
+        long batchProfile = ((Number) b.get("profile_id")).longValue();
+        int rowCount = ((Number) b.get("row_count")).intValue();
+        int paymentCount = ((Number) b.get("payment_count")).intValue();
         String finalName = (String) b.get("file_name");
         String tempName = (String) b.get("temp_file_name");
+        if (requestedProfile != null && requestedProfile != batchProfile) {
+            throw new ExportException(409, "PROFILE_MISMATCH", "batch " + batchId + " was written with another output profile: an unpublished batch is finished with its own profile");
+        }
         boolean tempThere = tempName != null && Files.exists(dir.resolve(tempName));
         if (!tempThere && !Files.exists(dir.resolve(finalName))) {
-            OutputProfile profile = profiles.findById(((Number) b.get("profile_id")).longValue()).orElse(null);
+            if (!force) {
+                throw new ExportException(409, "FILE_MAYBE_DELIVERED", "the file of batch " + batchId + " is missing from the outbound folder and it may already"
+                        + " have been delivered (picked up by the ERP). Check the ERP before forcing a regeneration (force=true).");
+            }
+            OutputProfile profile = profiles.findById(batchProfile).orElse(null);
             if (profile == null) throw ExportException.notFound("the output profile of the batch does not exist");
             try {
                 profiles.validate(profile);
             } catch (IllegalArgumentException e) {
                 throw ExportException.badRequest(e.getMessage());
             }
+            String ext = profile.getFormat().name().toLowerCase(Locale.ROOT);
+            if (!finalName.endsWith("." + ext)) {
+                throw new ExportException(409, "FORMAT_CHANGED", "the output profile format is now " + profile.getFormat() + " but the file of batch "
+                        + batchId + " is " + finalName.substring(finalName.lastIndexOf('.') + 1) + ": it cannot be regenerated under that name");
+            }
             AtomicReference<Path> tmp = new AtomicReference<>();
+            String chosen;
             try {
-                tempName = tx.execute(st -> {
+                chosen = tx.execute(st -> {
+                    // the batch row is the mutex of concurrent recoveries
+                    Map<String, Object> cur = jdbc.queryForMap("SELECT published, temp_file_name FROM export_batch WHERE id = ? FOR UPDATE", batchId);
+                    if ((Boolean) cur.get("published")) return null;
+                    String curTemp = (String) cur.get("temp_file_name");
+                    if (curTemp != null && Files.exists(dir.resolve(curTemp))) return curTemp;
                     List<Long> ids = lockBatchPayments(batchId);
                     Path t = writeTemp(profile, loadRows(ids), dir, tmp);
                     jdbc.update("UPDATE export_batch SET temp_file_name = ? WHERE id = ?", t.getFileName().toString(), batchId);
@@ -168,17 +200,24 @@ public class ExportService {
                 if (e instanceof ExportException ee) throw ee;
                 throw ExportException.failed("the export file could not be written again", e);
             }
+            if (chosen == null) return new ExportResult(dir.resolve(finalName), batchId, rowCount, paymentCount, "batch " + batchId + " is already published");
+            tempName = chosen;
         }
         publish(dir, batchId, tempName, finalName);
-        Map<String, Object> d = new LinkedHashMap<>();
-        d.put("batchId", batchId);
-        d.put("file", finalName);
-        d.put("reExport", true);
-        d.put("originalBatchId", batchId);
-        d.put("recoveredUnpublishedBatch", true);
-        audit.record(actor, "EXPORT", "export_batch", String.valueOf(batchId), json(d));
-        return new ExportResult(dir.resolve(finalName), batchId, ((Number) b.get("row_count")).intValue(),
-                ((Number) b.get("payment_count")).intValue(), "published the file of batch " + batchId);
+        try {
+            Map<String, Object> d = new LinkedHashMap<>();
+            d.put("batchId", batchId);
+            d.put("file", finalName);
+            d.put("rows", rowCount);
+            d.put("payments", paymentCount);
+            d.put("reExport", true);
+            d.put("originalBatchId", batchId);
+            d.put("recoveredUnpublishedBatch", true);
+            audit.record(actor, "EXPORT", "export_batch", String.valueOf(batchId), json(d));
+        } catch (RuntimeException e) {
+            log.error("batch {} was published but its audit entry could not be written", batchId, e);
+        }
+        return new ExportResult(dir.resolve(finalName), batchId, rowCount, paymentCount, "published the file of batch " + batchId);
     }
 
     private record Pending(long batchId, String tempName, String finalName, int rows, int payments, String message) {}
@@ -206,9 +245,20 @@ public class ExportService {
         } catch (RuntimeException e) {
             // An error before the commit statement rolled everything back: the temp file can go. An error in or after the
             // commit phase may hide a successful commit: finish the batch if it exists, else keep the temp file for the sweep.
-            pending = bodyDone.get() ? committedBatch(tmp.get()) : null;
+            boolean unknown = false;
+            try {
+                pending = bodyDone.get() ? committedBatch(tmp.get()) : null;
+            } catch (OutcomeUnknown u) {
+                pending = null;
+                unknown = true;
+            }
             if (pending == null) {
                 if (!bodyDone.get()) deleteQuietly(tmp.get());
+                if (unknown) {
+                    log.error("export outcome unknown", e);
+                    throw ExportException.failed("the outcome of the export is unknown: the database could not be asked whether it was committed."
+                            + " Check the batch list before running the export again.", e);
+                }
                 if (e instanceof ExportException ee) throw ee;
                 log.error("export failed", e);
                 throw ExportException.failed(bodyDone.get()
@@ -282,7 +332,12 @@ public class ExportService {
         }
     }
 
-    /** Rename the committed batch's temp file to its final name, fsync the folder and mark the batch published. */
+    /**
+     * Makes the committed batch's file visible without ever overwriting a file: a hard link from the temp name to the
+     * final name fails if the final name exists, then the temp name is removed. (Without hard links the check and the
+     * atomic rename are used.) Then the folder is fsynced and the batch flagged published. If the file is in place but the flag
+     * cannot be written (after retries) the error says so, so that nobody re-exports a file that is already there.
+     */
     private void publish(Path dir, long batchId, String tempName, String finalName) {
         Path target = dir.resolve(finalName);
         try {
@@ -293,16 +348,72 @@ public class ExportService {
                 // the rename already happened (a crash before the flag was set): only the flag is missing
                 if (!Files.exists(target)) throw new IOException("neither the temp file nor the final file exists");
             } else {
-                if (Files.exists(target)) throw new IOException("the final file already exists and is never overwritten");
-                moveAtomically(tmp, target);
+                linkThenRemove(tmp, target);
                 syncDirectory(dir);
             }
-            jdbc.update("UPDATE export_batch SET published = TRUE, temp_file_name = NULL WHERE id = ?", batchId);
         } catch (IOException | RuntimeException e) {
             log.error("batch {} is committed but its file could not be published", batchId, e);
             throw new ExportException(500, "PUBLISH_FAILED", "the export was saved as batch " + batchId + " and its payments are EXPORTED,"
                     + " but the file could not be put in the outbound folder. Fix the folder and re-export batch " + batchId
                     + ". The file is also published again automatically when the application starts.", e);
+        }
+        RuntimeException last = null;
+        for (int i = 0; i < 3; i++) {
+            try {
+                jdbc.update("UPDATE export_batch SET published = TRUE, temp_file_name = NULL WHERE id = ?", batchId);
+                return;
+            } catch (RuntimeException e) {
+                last = e;
+                try {
+                    Thread.sleep(100L * (i + 1));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        log.error("batch {}: the file is in the outbound folder but the published flag could not be set", batchId, last);
+        throw new ExportException(500, "PUBLISHED_FLAG_PENDING", "the file of batch " + batchId + " IS in the outbound folder, but the batch could not be"
+                + " marked as published. Do not re-export it. The batch is marked published at the next start of the application.", last);
+    }
+
+    private static volatile boolean linkWarned;
+
+    private static void linkThenRemove(Path tmp, Path target) throws IOException {
+        try {
+            Files.createLink(target, tmp);
+        } catch (FileAlreadyExistsException e) {
+            if (!Files.exists(tmp)) return;
+            if (sameFile(tmp, target)) {
+                // a concurrent publisher already linked this very file: only its temp name is left
+                Files.deleteIfExists(tmp);
+                return;
+            }
+            throw new IOException("the final file already exists and is never overwritten");
+        } catch (NoSuchFileException e) {
+            if (Files.exists(target)) return;
+            throw e;
+        } catch (UnsupportedOperationException | SecurityException | FileSystemException e) {
+            if (!linkWarned) {
+                linkWarned = true;
+                log.warn("hard links are not available in the outbound folder, using check and atomic rename: {}", e.toString());
+            }
+            if (Files.exists(target)) throw new IOException("the final file already exists and is never overwritten");
+            moveAtomically(tmp, target);
+            return;
+        }
+        try {
+            Files.deleteIfExists(tmp);
+        } catch (IOException e) {
+            log.warn("could not remove temp file {} after publishing: {}", tmp.getFileName(), e.toString());
+        }
+    }
+
+    private static boolean sameFile(Path a, Path b) {
+        try {
+            return Files.isSameFile(a, b);
+        } catch (IOException e) {
+            return false;
         }
     }
 
@@ -333,8 +444,12 @@ public class ExportService {
             return l.isEmpty() ? null : l.get(0);
         } catch (RuntimeException e) {
             log.warn("could not tell if the export was committed, the temp file is kept for the sweep: {}", e.toString());
-            return null;
+            throw new OutcomeUnknown();
         }
+    }
+
+    private static final class OutcomeUnknown extends RuntimeException {
+        private static final long serialVersionUID = 1L;
     }
 
     /** Applies OUTBOUND_FILE_MODE where the file system has POSIX permissions. */
@@ -395,10 +510,10 @@ public class ExportService {
                     continue;
                 }
                 if (tmpThere) {
-                    moveAtomically(dir.resolve(tempName), dir.resolve(finalName));
+                    linkThenRemove(dir.resolve(tempName), dir.resolve(finalName));
                     syncDirectory(dir);
                 } else if (!Files.exists(dir.resolve(finalName))) {
-                    log.warn("batch {} is not published and its file is gone: re-export it", id);
+                    log.warn("batch {} is not published and its file is missing. It may already have been delivered: check the ERP before regenerating it (re-export with force)", id);
                     continue;
                 }
                 jdbc.update("UPDATE export_batch SET published = TRUE, temp_file_name = NULL WHERE id = ?", id);
