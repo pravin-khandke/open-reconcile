@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:17.3
+    image: postgres:17.4
     environment:
       POSTGRES_DB: openreconcile
       POSTGRES_USER: openreconcile
