@@ -168,4 +168,31 @@ class ReviewLinkTest extends ReviewTestBase {
         assertThat(count("SELECT count(*) FROM allocation")).isEqualTo(2);
         assertThat(statusOf(p1)).isEqualTo("PROPOSED");
     }
+
+    @Test
+    void a_link_on_a_system_proposal_flags_it_edited_so_it_survives_refresh_and_edits() {
+        long c = customer("Acme");
+        long inv1 = invoice(c, "INV-1", "60.00", "INR");
+        long inv2 = invoice(c, "INV-2", "40.00", "INR");
+        long p = payment("100.00", "INR", "Acme");
+        long proposal = propose(p, inv1, "60.00", MatchCase.OVERPAYMENT, "40.00");
+        assertThat(jdbc.queryForObject("SELECT edited FROM proposal WHERE id = ?", Boolean.class, proposal)).isFalse();
+
+        review.link(p, link(inv2, "40.00"), "rev");
+        assertThat(jdbc.queryForObject("SELECT edited FROM proposal WHERE id = ?", Boolean.class, proposal)).isTrue();
+
+        // the invoice remaining changes (another approval), the refresh run must not delete the reviewer's link
+        jdbc.update("UPDATE invoice SET remaining = 70 WHERE id = ?", inv1);
+        store.refreshStale();
+        assertThat(count("SELECT count(*) FROM allocation WHERE payment_id = ?", p)).isEqualTo(2);
+        assertThat(statusOf(p)).isEqualTo("PROPOSED");
+
+        // a payer edit keeps the proposal, an amount edit is refused
+        review.edit(p, new ReviewModels.EditRequest(version(p), "Acme Ltd", null, null, null, null, null, null, null, null), "rev");
+        assertThat(statusOf(p)).isEqualTo("PROPOSED");
+        assertThat(count("SELECT count(*) FROM allocation WHERE payment_id = ?", p)).isEqualTo(2);
+        ReviewException e = refused(() -> review.edit(p, new ReviewModels.EditRequest(version(p), null, "90.00", null, null, null, null, null, null, null), "rev"));
+        assertThat(e.status()).isEqualTo(409);
+        assertThat(e.getMessage()).contains("unlink");
+    }
 }
