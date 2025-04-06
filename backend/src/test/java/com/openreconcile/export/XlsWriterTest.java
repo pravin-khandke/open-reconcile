@@ -61,6 +61,8 @@ class XlsWriterTest {
             Sheet s = wb.getSheetAt(0);
             assertThat(s.getRow(0).getCell(0).getStringCellValue()).isEqualTo("=Who");
             assertThat(s.getRow(0).getCell(0).getCellStyle().getQuotePrefixed()).isTrue();
+            assertThat(wb.getFontAt(s.getRow(0).getCell(0).getCellStyle().getFontIndex()).getBold()).isTrue();
+            assertThat(wb.getFontAt(s.getRow(0).getCell(1).getCellStyle().getFontIndex()).getBold()).isTrue();
             assertThat(s.getRow(1).getCell(0).getCellType()).isEqualTo(CellType.STRING);
             assertThat(s.getRow(1).getCell(0).getStringCellValue()).isEqualTo("=HYPERLINK(\"http://x\",\"y\")");
             assertThat(s.getRow(1).getCell(0).getCellStyle().getQuotePrefixed()).isTrue();
