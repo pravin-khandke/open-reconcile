@@ -24,6 +24,7 @@ class ExportPublishTest extends ExportTestBase {
     void clearHooks() {
         export.setBeforeCommitHook(null);
         export.setBeforePublishHook(null);
+        export.setAfterCommitHook(null);
         Locale.setDefault(Locale.ENGLISH);
     }
 
@@ -32,7 +33,7 @@ class ExportPublishTest extends ExportTestBase {
     }
 
     @Test
-    void a_commit_failure_never_had_a_final_file_and_the_temp_file_is_removed() throws Exception {
+    void a_commit_failure_never_had_a_final_file_and_the_temp_file_is_swept() throws Exception {
         long p = approved("A", "1.00");
         OutputProfile prof = csvProfile("PAYER", "P");
         List<String> atCommit = new ArrayList<>();
@@ -51,7 +52,10 @@ class ExportPublishTest extends ExportTestBase {
         } finally {
             jdbc.execute("DROP TRIGGER fail_export_at_commit ON export_batch");
         }
-        assertThat(atCommit).hasSize(1).allMatch(n -> n.matches("\\.export-.*\\.tmp"));
+        assertThat(atCommit).hasSize(1).allMatch(n -> n.matches("\\.export-\\d+\\.tmp"));
+        // a commit phase error keeps the temp file for the age based sweep: never a final file
+        assertThat(names()).allMatch(n -> n.matches("\\.export-\\d+\\.tmp"));
+        export.reconcile(Duration.ZERO);
         assertThat(names()).isEmpty();
         assertThat(statusOf(p)).isEqualTo("APPROVED");
         assertThat(count("SELECT count(*) FROM export_batch")).isZero();
@@ -112,6 +116,7 @@ class ExportPublishTest extends ExportTestBase {
         Path orphan = Files.writeString(out.resolve(".export-777.tmp"), "x");
         Path foreign = Files.writeString(out.resolve("keep-me.txt"), "x");
         Path lookalike = Files.writeString(out.resolve(".export-abc.txt"), "x");
+        Path letters = Files.writeString(out.resolve(".export-foo.tmp"), "x");
         // young files are left alone
         export.reconcile(Duration.ofMinutes(5));
         assertThat(Files.exists(orphan)).isTrue();
@@ -120,6 +125,7 @@ class ExportPublishTest extends ExportTestBase {
         assertThat(Files.exists(out.resolve(referenced))).isTrue();
         assertThat(Files.exists(foreign)).isTrue();
         assertThat(Files.exists(lookalike)).isTrue();
+        assertThat(Files.exists(letters)).isTrue();
     }
 
     @Test
@@ -153,5 +159,85 @@ class ExportPublishTest extends ExportTestBase {
         prof.setDateFormat("dd-MMM-yyyy");
         profiles.update(prof);
         assertThat(read(export.export(prof.getId(), "boss").file(), "UTF-8")).isEqualTo("D\r\n15-Jan-2025\r\n");
+    }
+
+    private String column(long batch, String col) {
+        return jdbc.queryForObject("SELECT " + col + " FROM export_batch WHERE id = ?", String.class, batch);
+    }
+
+    @Test
+    void re_exporting_an_unpublished_batch_publishes_that_batch_and_creates_no_new_one() throws Exception {
+        long p = approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        long batch = failPublish(p, prof);
+        deleteTree(out.resolve(column(batch, "file_name")));
+        ExportResult r = export.reExport(null, batch, "rev");
+        assertThat(r.batchId()).isEqualTo(batch);
+        assertThat(count("SELECT count(*) FROM export_batch")).isEqualTo(1);
+        assertThat(export.reconcile(Duration.ZERO)).isZero();
+        assertThat(names()).containsExactly(column(batch, "file_name"));
+        assertThat(read(out.resolve(column(batch, "file_name")), "UTF-8")).isEqualTo("P\r\nA\r\n");
+        assertThat(jdbc.queryForObject("SELECT published FROM export_batch WHERE id = ?", Boolean.class, batch)).isTrue();
+        assertThat(column(batch, "temp_file_name")).isNull();
+        assertThat(count("SELECT count(*) FROM audit_log WHERE action = 'EXPORT' AND entity_id = ? AND detail LIKE '%\"reExport\":true%'", String.valueOf(batch))).isEqualTo(1);
+        // once published it is a normal batch: a further re-export is a new batch and a new file
+        assertThat(export.reExport(null, batch, "rev").batchId()).isNotEqualTo(batch);
+    }
+
+    @Test
+    void re_exporting_an_unpublished_batch_whose_temp_file_is_gone_regenerates_it_in_the_same_batch() throws Exception {
+        long p = approved(DAY, "A", "3.00", "1.00", "2.00");
+        OutputProfile prof = csvProfile("PAYER", "P", "APPLIED_AMOUNT", "A");
+        long batch = failPublish(p, prof);
+        deleteTree(out.resolve(column(batch, "file_name")));
+        Files.delete(out.resolve(column(batch, "temp_file_name")));
+        ExportResult r = export.reExport(null, batch, "rev");
+        assertThat(r.batchId()).isEqualTo(batch);
+        assertThat(count("SELECT count(*) FROM export_batch")).isEqualTo(1);
+        assertThat(names()).containsExactly(column(batch, "file_name"));
+        assertThat(read(out.resolve(column(batch, "file_name")), "UTF-8")).isEqualTo("P,A\r\nA,1.00\r\nA,2.00\r\n");
+        assertThat(export.reconcile(Duration.ZERO)).isZero();
+        assertThat(names()).hasSize(1);
+        assertThat(statusOf(p)).isEqualTo("EXPORTED");
+    }
+
+    @Test
+    void a_final_file_is_never_overwritten() throws Exception {
+        long p = approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        long batch = failPublish(p, prof);
+        Path target = out.resolve(column(batch, "file_name"));
+        deleteTree(target);
+        Files.writeString(target, "somebody else's file");
+        assertThatThrownBy(() -> export.reExport(null, batch, "rev")).isInstanceOfSatisfying(ExportException.class,
+                e -> assertThat(e.code()).isEqualTo("PUBLISH_FAILED"));
+        assertThat(Files.readString(target)).isEqualTo("somebody else's file");
+        assertThat(Files.exists(out.resolve(column(batch, "temp_file_name")))).isTrue();
+        assertThat(jdbc.queryForObject("SELECT published FROM export_batch WHERE id = ?", Boolean.class, batch)).isFalse();
+    }
+
+    @Test
+    void a_crash_after_the_rename_before_the_flag_only_marks_the_batch_published() throws Exception {
+        approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        ExportResult r = export.export(prof.getId(), "boss");
+        long modified = Files.getLastModifiedTime(r.file()).toMillis();
+        jdbc.update("UPDATE export_batch SET published = FALSE, temp_file_name = '.export-424242.tmp' WHERE id = ?", r.batchId());
+        assertThat(export.reconcile(Duration.ZERO)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT published FROM export_batch WHERE id = ?", Boolean.class, r.batchId())).isTrue();
+        assertThat(names()).containsExactly(r.fileName());
+        assertThat(Files.getLastModifiedTime(r.file()).toMillis()).isEqualTo(modified);
+    }
+
+    @Test
+    void a_commit_error_seen_by_the_client_after_a_successful_commit_still_publishes_the_batch() throws Exception {
+        long p = approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        export.setAfterCommitHook(() -> { throw new IllegalStateException("connection reset while reading the commit answer"); });
+        ExportResult r = export.export(prof.getId(), "boss");
+        assertThat(statusOf(p)).isEqualTo("EXPORTED");
+        assertThat(r.batchId()).isNotNull();
+        assertThat(names()).containsExactly(r.fileName());
+        assertThat(jdbc.queryForObject("SELECT published FROM export_batch WHERE id = ?", Boolean.class, r.batchId())).isTrue();
     }
 }

@@ -307,7 +307,7 @@ class ExportServiceTest extends ExportTestBase {
         assertThat(statusOf(p)).isEqualTo("APPROVED");
         assertThat(count("SELECT count(*) FROM export_batch")).isZero();
         assertThat(count("SELECT count(*) FROM audit_log WHERE action = 'EXPORT'")).isZero();
-        assertThat(files()).isEmpty();
+        assertThat(files()).allMatch(f -> f.getFileName().toString().matches("\\.export-\\d+\\.tmp"));
         // and the next export works
         assertThat(export.export(prof.getId(), "boss").rows()).isEqualTo(1);
     }
