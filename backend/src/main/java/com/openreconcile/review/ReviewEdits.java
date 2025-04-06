@@ -133,7 +133,7 @@ class ReviewEdits {
             case "NEW", "PROPOSED", "UNMATCHED" -> { }
             case "APPROVED" -> throw ReviewException.conflict("ILLEGAL_STATE", "payment " + id + " is approved, reopen it before editing");
             default -> throw ReviewException.conflict("ILLEGAL_STATE", "payment " + id + " is " + p.status().toLowerCase(Locale.ROOT)
-                    + " and cannot be edited, reopen is refused once exported");
+                    + " and cannot be edited");
         }
 
         String newPayer = setPayer ? payer : p.payer();
