@@ -13,6 +13,7 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
 
 @Configuration
 public class SecurityConfig {
@@ -36,7 +37,7 @@ public class SecurityConfig {
      * not sent on cross-site POSTs, and JSON bodies cannot be produced by plain cross-site forms.
      */
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, UserRepository users) throws Exception {
         http.csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(a -> a
                         .requestMatchers("/api/health", "/api/login").permitAll()
@@ -50,6 +51,7 @@ public class SecurityConfig {
                         .accessDeniedHandler((req, res, ex) -> json(res, 403, "{\"error\":\"forbidden\"}")))
                 .logout(l -> l.logoutUrl("/api/logout")
                         .logoutSuccessHandler((req, res, auth) -> json(res, 200, "{\"status\":\"logged out\"}")))
+                .addFilterAfter(new SessionRevalidationFilter(users), SecurityContextHolderFilter.class)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable);
         return http.build();
