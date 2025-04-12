@@ -240,7 +240,11 @@ class ReviewDecisions {
         }
         String newStatus;
         if (g.proposalId() != null) {
-            jdbc.update("UPDATE allocation SET status = 'PROPOSED' WHERE proposal_id = ? AND status = 'CONFIRMED'", g.proposalId());
+            int flipped = jdbc.update("UPDATE allocation SET status = 'PROPOSED' WHERE proposal_id = ? AND status = 'CONFIRMED'", g.proposalId());
+            if (flipped != confirmed.size()) {
+                throw ReviewException.conflict("INCONSISTENT", "the confirmed allocations of these payments do not all belong to"
+                        + " proposal " + g.proposalId() + ", check the data before reopening");
+            }
             jdbc.update("UPDATE proposal SET confirmed_at = NULL, confirmed_by = NULL WHERE id = ?", g.proposalId());
             newStatus = "PROPOSED";
         } else {

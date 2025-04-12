@@ -172,9 +172,15 @@ class ReviewData {
     /** Deletes a proposal with its PROPOSED allocations and sets the given payments to NEW. Rows must be locked. */
     List<Long> dropProposal(long proposalId, Collection<Long> paymentIds) {
         List<Long> invoices = jdbc.queryForList("SELECT DISTINCT invoice_id FROM allocation WHERE proposal_id = ? ORDER BY invoice_id", Long.class, proposalId);
-        jdbc.update("DELETE FROM allocation WHERE proposal_id = ?", proposalId);
+        jdbc.update("DELETE FROM allocation WHERE proposal_id = ? AND status = 'PROPOSED'", proposalId);
+        Integer left = jdbc.queryForObject("SELECT count(*) FROM allocation WHERE proposal_id = ?", Integer.class, proposalId);
+        if (left != null && left > 0) {
+            throw ReviewException.conflict("INCONSISTENT", "proposal " + proposalId + " still has confirmed allocations and is not removed");
+        }
         jdbc.update("DELETE FROM proposal_payment WHERE proposal_id = ?", proposalId);
-        jdbc.update("DELETE FROM proposal WHERE id = ?", proposalId);
+        if (jdbc.update("DELETE FROM proposal WHERE id = ?", proposalId) != 1) {
+            throw ReviewException.conflict("CHANGED", "proposal " + proposalId + " was removed by someone else");
+        }
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("UPDATE payment SET status = 'NEW' WHERE id = ANY(?)");
             ps.setArray(1, con.createArrayOf("bigint", paymentIds.toArray(new Long[0])));
