@@ -48,6 +48,9 @@ public class OutputProfile {
     @Column(nullable = false, columnDefinition = "jsonb")
     private List<ColumnSpec> columns = new ArrayList<>();
 
+    @Version
+    private Long version;
+
     protected OutputProfile() {}
 
     public OutputProfile(String name, ProfileFormat format, String delimiter, boolean header, String dateFormat,
@@ -62,6 +65,7 @@ public class OutputProfile {
     }
 
     public Long getId() { return id; }
+    public Long getVersion() { return version; }
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
     public ProfileFormat getFormat() { return format; }
