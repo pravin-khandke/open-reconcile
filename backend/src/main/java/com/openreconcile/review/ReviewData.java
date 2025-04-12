@@ -135,9 +135,10 @@ class ReviewData {
         return out;
     }
 
-    /** Refuses a change when the reviewer's version is not the current one. */
+    /** Refuses a change without a version (400) or when the version is not the current one (409). */
     static void checkVersion(PaymentRow row, Long expected) {
-        if (expected != null && expected != row.version()) {
+        if (expected == null) throw ReviewException.badRequest("version is required, send the version you last saw");
+        if (expected != row.version()) {
             throw ReviewException.conflict("VERSION_CONFLICT", "payment " + row.id() + " was changed by someone else"
                     + " (your version " + expected + ", current " + row.version() + "), reload it");
         }

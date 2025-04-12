@@ -80,7 +80,7 @@ class ReviewControllerTest extends ReviewTestBase {
         assertThat(statusOf(p)).isEqualTo("NEW");
         assertThat(count("SELECT count(*) FROM audit_log WHERE action LIKE 'REVIEW_%'")).isZero();
         // with the header both roles are accepted
-        mvc.perform(ajax(post("/api/review/payments/" + p + "/unmatched"), admin, "{}")).andExpect(status().isOk());
+        mvc.perform(ajax(post("/api/review/payments/" + p + "/unmatched"), admin, "{\"version\":" + version(p) + "}")).andExpect(status().isOk());
     }
 
     @Test
@@ -156,7 +156,7 @@ class ReviewControllerTest extends ReviewTestBase {
         long inv = invoice(c, "INV-1", "100.00", "INR");
         long p = payment("120.00", "INR", "Acme");
         propose(p, inv, "100.00", MatchCase.OVERPAYMENT, "20.00");
-        mvc.perform(ajax(post("/api/review/payments/" + p + "/approve"), reviewer, "{}"))
+        mvc.perform(ajax(post("/api/review/payments/" + p + "/approve"), reviewer, "{\"version\":" + version(p) + "}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.error").isString())
                 .andExpect(jsonPath("$.code").value("UNCONFIRMED_DIFFERENCE"))
                 .andExpect(content().string(not(containsString("Exception"))))
@@ -166,8 +166,10 @@ class ReviewControllerTest extends ReviewTestBase {
                 .andExpect(content().string(not(containsString("Exception"))));
         mvc.perform(ajax(put("/api/review/payments/" + p), reviewer, "{\"version\":0,\"unknownField\":1}")).andExpect(status().isBadRequest());
         mvc.perform(ajax(put("/api/review/payments/abc"), reviewer, "{\"version\":0}")).andExpect(status().isBadRequest());
-        mvc.perform(ajax(post("/api/review/payments/987654/approve"), reviewer, "{}")).andExpect(status().isNotFound());
-        mvc.perform(ajax(post("/api/review/payments/" + p + "/reopen"), reviewer, null)).andExpect(status().isConflict());
+        mvc.perform(ajax(post("/api/review/payments/987654/approve"), reviewer, "{\"version\":0}")).andExpect(status().isNotFound());
+        mvc.perform(ajax(post("/api/review/payments/" + p + "/approve"), reviewer, "{}")).andExpect(status().isBadRequest());
+        mvc.perform(ajax(post("/api/review/payments/" + p + "/reopen"), reviewer, "{\"version\":" + version(p) + "}")).andExpect(status().isConflict());
+        mvc.perform(ajax(post("/api/review/payments/" + p + "/reopen"), reviewer, null)).andExpect(status().isBadRequest());
     }
 
     @Test
@@ -183,14 +185,14 @@ class ReviewControllerTest extends ReviewTestBase {
         long c = customer("Acme");
         long inv = invoice(c, "INV-1", "100.00", "INR");
         long p = payment("100.00", "INR", "Acme");
-        mvc.perform(ajax(post("/api/review/payments/" + p + "/links"), reviewer, "{\"invoiceId\":" + inv + ",\"amount\":100.00}"))
+        mvc.perform(ajax(post("/api/review/payments/" + p + "/links"), reviewer, "{\"version\":" + version(p) + ",\"invoiceId\":" + inv + ",\"amount\":100.00}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.proposal.matchCase").value("EXACT"));
         mvc.perform(ajax(post("/api/review/payments/" + p + "/approve"), reviewer, "{\"version\":" + version(p) + "}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"))
                 .andExpect(jsonPath("$.approvedBy").value("rev"));
-        mvc.perform(ajax(post("/api/review/payments/" + p + "/reopen"), admin, null))
+        mvc.perform(ajax(post("/api/review/payments/" + p + "/reopen"), admin, "{\"version\":" + version(p) + "}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PROPOSED"));
-        mvc.perform(ajax(delete("/api/review/payments/" + p + "/links/" + inv), admin, null))
+        mvc.perform(ajax(delete("/api/review/payments/" + p + "/links/" + inv + "?version=" + version(p)), admin, null))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEW"));
         mvc.perform(ajax(put("/api/review/payments/" + p), admin, "{\"version\":" + version(p) + ",\"payer\":\"Acme Ltd\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.payer").value("Acme Ltd"));

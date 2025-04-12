@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 
 /**
  * Request bodies of the review API. A {@code version} is the payment version the reviewer last saw. It is
- * required for an edit and checked when given for the other changes.
+ * required for every change (400 when missing, 409 when it is not the current one).
  */
 public final class ReviewModels {
     private ReviewModels() {}
