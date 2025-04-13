@@ -150,4 +150,17 @@ class ReviewImageTest extends ReviewTestBase {
         mvc.perform(get("/api/review/payments/" + p + "/image").session(session)).andExpect(status().isNotFound());
         mvc.perform(get("/api/review/payments/" + p + "/image/../../../../etc/passwd").session(session)).andExpect(status().is4xxClientError());
     }
+
+    @Test
+    void the_viewer_refuses_pages_above_25_megapixels_that_the_import_still_accepts() throws Exception {
+        long bigPdf = checkPayment(pdf(1, new PDRectangle(2400, 3360)), 1);   // 5000 x 7000 px at 150 dpi = 35 MP
+        mvc.perform(get("/api/review/payments/" + bigPdf + "/image").session(session)).andExpect(status().isNotFound());
+        BufferedImage gray = new BufferedImage(6000, 5000, BufferedImage.TYPE_BYTE_GRAY);   // 30 MP
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(gray, "png", out);
+        long bigPng = checkPayment(out.toByteArray(), 1);
+        mvc.perform(get("/api/review/payments/" + bigPng + "/image").session(session)).andExpect(status().isNotFound());
+        long ok = checkPayment(pdf(1, new PDRectangle(1200, 1200)), 1);   // 2500 x 2500 px
+        mvc.perform(get("/api/review/payments/" + ok + "/image").session(session)).andExpect(status().isOk());
+    }
 }
