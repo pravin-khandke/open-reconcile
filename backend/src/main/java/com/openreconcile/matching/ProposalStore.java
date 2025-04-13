@@ -54,7 +54,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p><b>Lock order.</b> Every writer that locks several payment rows locks them in ascending id order
  * ({@code SELECT ... WHERE id = ANY(?) ORDER BY id FOR UPDATE}), and locks invoice rows only after the
- * payments, also in ascending id order. Two writers that share payments therefore queue instead of deadlocking.
+ * payments, also in ascending id order. Two writers that share payments therefore queue instead of deadlocking. Proposal rows are locked after the invoices, also ascending ({@code refreshContested}), and {@code save} locks its payments ascending before it claims them.
  */
 @Component
 public class ProposalStore {
@@ -83,6 +83,12 @@ public class ProposalStore {
     @Transactional
     public long save(MatchProposal p) {
         Long[] paymentIds = p.paymentIds().toArray(new Long[0]);
+        // lock the payment rows in ascending id order first, so two writers on the same payments queue up
+        jdbc.query(con -> {
+            PreparedStatement ps = con.prepareStatement("SELECT id FROM payment WHERE id = ANY(?) ORDER BY id FOR UPDATE");
+            ps.setArray(1, con.createArrayOf("bigint", paymentIds));
+            return ps;
+        }, rs -> { });
         int claimed = jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
                     "UPDATE payment SET status = 'PROPOSED', version = version + 1 WHERE id = ANY(?) AND status = 'NEW' AND proposable");
@@ -249,6 +255,12 @@ public class ProposalStore {
             return ps;
         }, (rs, n) -> rs.getLong(1)));
         if (affected.isEmpty()) return;
+        // lock the proposal rows in ascending id order before updating them, like every other writer
+        jdbc.query(con -> {
+            PreparedStatement ps = con.prepareStatement("SELECT id FROM proposal WHERE id = ANY(?) ORDER BY id FOR UPDATE");
+            ps.setArray(1, con.createArrayOf("bigint", affected.toArray(new Long[0])));
+            return ps;
+        }, rs -> { });
         Map<Long, Set<String>> lines = new LinkedHashMap<>();
         for (Long id : affected) lines.put(id, new TreeSet<>());
         jdbc.query(con -> {

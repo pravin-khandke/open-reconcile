@@ -238,4 +238,36 @@ class ProposalStoreTest extends MatchingTestBase {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM allocation", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM proposal", Integer.class)).isZero();
     }
+
+    @Test
+    void writers_saving_proposals_over_the_same_payments_in_opposite_order_never_deadlock() throws Exception {
+        for (int round = 0; round < 15; round++) {
+            long c = customer("Acme Traders");
+            long inv = invoice(c, "INV-" + round, "100.00", "INR");
+            long p1 = pay("60.00");
+            long p2 = pay("40.00");
+            var a = List.of(new ProposedAllocation(p1, inv, new BigDecimal("60.00")), new ProposedAllocation(p2, inv, new BigDecimal("40.00")));
+            var forward = proposal(MatchCase.MULTI_PAYMENT, List.of(p1, p2), a, "0");
+            var backward = proposal(MatchCase.MULTI_PAYMENT, List.of(p2, p1), a, "0");
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            var go = new java.util.concurrent.CountDownLatch(1);
+            var results = new java.util.ArrayList<java.util.concurrent.Future<String>>();
+            for (MatchProposal mp : List.of(forward, backward)) {
+                results.add(pool.submit(() -> {
+                    go.await();
+                    try {
+                        save(mp);
+                        return "saved";
+                    } catch (ProposalStore.ProposalConflictException e) {
+                        return "conflict";
+                    }
+                }));
+            }
+            go.countDown();
+            var outcome = new java.util.ArrayList<String>();
+            for (var f : results) outcome.add(f.get(30, java.util.concurrent.TimeUnit.SECONDS));
+            pool.shutdownNow();
+            assertThat(outcome).containsExactlyInAnyOrder("saved", "conflict");
+        }
+    }
 }
