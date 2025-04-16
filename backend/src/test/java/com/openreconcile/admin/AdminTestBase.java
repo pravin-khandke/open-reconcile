@@ -39,7 +39,7 @@ abstract class AdminTestBase extends AbstractPostgresTest {
     void emptyAdminTables() {
         jdbc.update("DELETE FROM audit_log");
         jdbc.update("DELETE FROM app_user");
-        jdbc.update("DELETE FROM import_file");
+        jdbc.update("UPDATE import_file SET input_profile_id = NULL");
         jdbc.update("DELETE FROM export_batch_payment");
         jdbc.update("DELETE FROM export_batch");
         jdbc.update("DELETE FROM input_profile");
