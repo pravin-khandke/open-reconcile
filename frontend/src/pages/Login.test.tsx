@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mockFetch, queuePage, renderApp } from '../testUtils';
@@ -22,7 +22,7 @@ describe('Login', () => {
     await userEvent.type(await screen.findByLabelText('Username'), 'nobody');
     await userEvent.type(screen.getByLabelText('Password'), 'wrong');
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Sign in failed. Check your username and password.');
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Sign in failed. Check your username and password.'));
     expect(mock.mutating()[0].headers['x-requested-with']).toBe('XMLHttpRequest');
     expect(localStorage.length).toBe(0);
   });

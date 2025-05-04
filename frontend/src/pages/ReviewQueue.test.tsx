@@ -35,7 +35,7 @@ describe('ReviewQueue', () => {
   it('shows_an_error_state_with_the_server_message', async () => {
     mockFetch((c) => (c.path.startsWith('/api/review/queue') ? { status: 500, json: { error: 'the request could not be processed' } } : undefined));
     renderApp('/');
-    expect(await screen.findByRole('alert')).toHaveTextContent('the request could not be processed');
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('the request could not be processed'));
   });
 
   it('clicking_a_row_opens_the_detail', async () => {
