@@ -35,6 +35,7 @@ class OutputProfileServiceTest extends AbstractPostgresTest {
     void create_round_trips_the_ordered_columns() {
         OutputProfile p = valid("round trip " + System.nanoTime());
         p.setUtf8Bom(true);
+        p.setDelimiter(";");
         p.setDecimalSeparator(",");
         OutputProfile saved = service.create(p);
         OutputProfile found = service.findById(saved.getId()).orElseThrow();
@@ -94,6 +95,7 @@ class OutputProfileServiceTest extends AbstractPostgresTest {
     void a_bad_decimal_separator_is_refused() {
         rejects(p -> p.setDecimalSeparator(";"), "decimal");
         rejects(p -> p.setDecimalSeparator(",,"), "decimal");
+        rejects(p -> p.setDecimalSeparator(","), "differ from the delimiter");
     }
 
     @Test
