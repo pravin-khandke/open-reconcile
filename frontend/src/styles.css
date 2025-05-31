@@ -42,3 +42,16 @@ th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid #d8d
 .actions button { margin: 0.3rem 0.4rem 0.3rem 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 800px) { .panes { grid-template-columns: 1fr; } .image-pane { position: static; } }
+.mainnav { display: flex; gap: 0.8rem; }
+.mainnav a { padding: 0.2rem 0.4rem; border-bottom: 2px solid transparent; }
+.mainnav a.active { border-bottom-color: #f2a900; }
+.dialog-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; z-index: 10; }
+.dialog { background: #fff; padding: 1rem 1.5rem; max-width: 34rem; border: 2px solid #1f3a5f; }
+button.danger { background: #a31515; color: #fff; border-color: #a31515; }
+.tabs { display: flex; gap: 0.4rem; margin: 0.6rem 0; }
+.tabs button[aria-selected="true"] { background: #1f3a5f; color: #fff; }
+fieldset { border: 1px solid #d8dde3; background: #fff; margin: 0 0 1rem; padding: 0.6rem 1rem; }
+legend { font-weight: 700; }
+.help { color: #55606c; font-size: 0.9em; }
+.warn { border: 2px solid #b45309; background: #fff7e6; padding: 0.5rem 0.8rem; margin: 0.5rem 0; }
+.row-actions button { margin-right: 0.3rem; }

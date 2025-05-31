@@ -115,3 +115,101 @@ export interface ApproveRequest {
   confirmUnderpayment: boolean;
   acknowledgeLowConfidence: boolean;
 }
+
+// ---- admin, import and export (see the controllers in admin, profile, ingest and export) ----
+
+export interface UserView {
+  id: number;
+  username: string;
+  displayName: string | null;
+  role: 'ADMIN' | 'REVIEWER';
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface PluginView {
+  id: string;
+  name: string;
+  version: string;
+  source: 'BUILTIN' | 'JAR';
+  fileTypes: string[];
+  enabled: boolean;
+  loadError: string | null;
+  toggleable: boolean;
+}
+
+export type ProfileKind = 'CUSTOMERS' | 'INVOICES' | 'BANK_STATEMENT';
+export type ProfileFormat = 'CSV' | 'XLS' | 'XLSX';
+
+export interface InputProfileBody {
+  name: string;
+  kind: ProfileKind;
+  format: ProfileFormat;
+  delimiter: string | null;
+  hasHeader: boolean;
+  dateFormat: string;
+  columnMap: Record<string, string>;
+  version?: number;
+}
+
+export interface InputProfile extends InputProfileBody {
+  id: number;
+  version: number;
+}
+
+export interface OutputColumn {
+  field: string;
+  label: string;
+}
+
+export interface OutputProfileBody {
+  name: string;
+  format: ProfileFormat;
+  delimiter: string | null;
+  header: boolean;
+  dateFormat: string;
+  encoding: string;
+  utf8Bom: boolean;
+  decimalSeparator: string;
+  columns: OutputColumn[];
+  version?: number;
+}
+
+export interface OutputProfile extends OutputProfileBody {
+  id: number;
+  version: number;
+}
+
+export type ImportStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED' | 'DUPLICATE';
+
+export interface ImportFile {
+  id: number;
+  originalName: string;
+  sha256: string | null;
+  kind: string | null;
+  status: ImportStatus;
+  message: string | null;
+  createdAt: string | null;
+  finishedAt: string | null;
+  rowsImported: number | null;
+  rowsSkipped: number | null;
+  inputProfileId: number | null;
+  duplicateOf: number | null;
+  source: string | null;
+}
+
+export interface ImportPage {
+  content: ImportFile[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface ExportSummary {
+  batchId: number | null;
+  fileName: string | null;
+  rows: number;
+  payments: number;
+  message: string | null;
+}
