@@ -3,6 +3,7 @@ import { AuthProvider } from './auth';
 import { Layout } from './components/Layout';
 import { RequireAdmin } from './components/RequireAdmin';
 import { Settings } from './pages/admin/Settings';
+import { Users } from './pages/admin/Users';
 import { Login } from './pages/Login';
 import { ReviewDetail } from './pages/ReviewDetail';
 import { ReviewQueue } from './pages/ReviewQueue';
@@ -17,6 +18,7 @@ export function App() {
           <Route path="/payments/:id" element={<ReviewDetail />} />
           <Route path="/admin" element={<RequireAdmin />}>
             <Route path="settings" element={<Settings />} />
+            <Route path="users" element={<Users />} />
             <Route path="*" element={<p className="notice">Page not found.</p>} />
           </Route>
         </Route>
