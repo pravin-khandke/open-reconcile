@@ -55,3 +55,4 @@ legend { font-weight: 700; }
 .help { color: #55606c; font-size: 0.9em; }
 .warn { border: 2px solid #b45309; background: #fff7e6; padding: 0.5rem 0.8rem; margin: 0.5rem 0; }
 .row-actions button { margin-right: 0.3rem; }
+.inline-check { width: auto; }
