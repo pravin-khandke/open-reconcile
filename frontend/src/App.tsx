@@ -5,6 +5,7 @@ import { RequireAdmin } from './components/RequireAdmin';
 import { Settings } from './pages/admin/Settings';
 import { Plugins } from './pages/admin/Plugins';
 import { Users } from './pages/admin/Users';
+import { Export } from './pages/Export';
 import { Imports } from './pages/Imports';
 import { Login } from './pages/Login';
 import { ReviewDetail } from './pages/ReviewDetail';
@@ -17,6 +18,7 @@ export function App() {
         <Route path="/login" element={<Login />} />
         <Route element={<Layout />}>
           <Route path="/" element={<ReviewQueue />} />
+          <Route path="/export" element={<Export />} />
           <Route path="/imports" element={<Imports />} />
           <Route path="/payments/:id" element={<ReviewDetail />} />
           <Route path="/admin" element={<RequireAdmin />}>
