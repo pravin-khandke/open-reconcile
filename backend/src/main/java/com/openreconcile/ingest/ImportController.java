@@ -2,6 +2,7 @@ package com.openreconcile.ingest;
 
 import com.openreconcile.domain.ImportFile;
 import com.openreconcile.domain.ImportFileRepository;
+import com.openreconcile.profile.InputProfileRepository;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -28,12 +29,23 @@ import org.springframework.web.multipart.MultipartFile;
 public class ImportController {
     public record PageResponse(List<ImportFileDto> content, int page, int size, long totalElements, int totalPages) {}
 
+    public record ProfileItem(long id, String name, String format) {}
+
     private final ImportService service;
     private final ImportFileRepository files;
+    private final InputProfileRepository inputProfiles;
 
-    public ImportController(ImportService service, ImportFileRepository files) {
+    public ImportController(ImportService service, ImportFileRepository files, InputProfileRepository inputProfiles) {
         this.service = service;
         this.files = files;
+        this.inputProfiles = inputProfiles;
+    }
+
+    /** Input profiles to choose from when uploading: id, name and format only. Any logged in user (the admin list is ADMIN only). */
+    @GetMapping("/profiles")
+    public List<ProfileItem> profiles() {
+        return inputProfiles.findAll(Sort.by("name").ascending().and(Sort.by("id"))).stream()
+                .map(p -> new ProfileItem(p.getId(), p.getName(), p.getFormat().name())).toList();
     }
 
     /**
