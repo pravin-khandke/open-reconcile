@@ -8,10 +8,12 @@ import com.openreconcile.ingest.RequireAjaxHeader;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -28,9 +30,30 @@ public class ExportController {
     public record ReExportRequest(Long outputProfileId, Boolean force) {}
 
     private final ExportService service;
+    private final ExportReadService reads;
 
-    ExportController(ExportService service) {
+    ExportController(ExportService service, ExportReadService reads) {
         this.service = service;
+        this.reads = reads;
+    }
+
+    /** Output profiles to choose from: id, name and format only. Any logged in ADMIN or REVIEWER. */
+    @GetMapping("/profiles")
+    public java.util.List<ExportReadService.ProfileItem> profiles() {
+        return reads.profiles();
+    }
+
+    /** Export batches, newest first. The page size is capped at {@value ExportReadService#MAX_PAGE_SIZE}. File names only. */
+    @GetMapping("/batches")
+    public ExportReadService.BatchPage batches(@RequestParam(name = "page", defaultValue = "0") int page,
+                                               @RequestParam(name = "size", defaultValue = "20") int size) {
+        return reads.batches(page, size);
+    }
+
+    /** How many APPROVED payments and CONFIRMED allocations a normal export would write now. */
+    @GetMapping("/ready")
+    public ExportReadService.Ready ready() {
+        return reads.ready();
     }
 
     @PostMapping
