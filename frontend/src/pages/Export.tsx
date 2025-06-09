@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import { useAuth } from '../auth';
 import { Confirm } from '../components/Confirm';
-import type { ExportSummary, OutputProfile } from '../types';
+import type { BatchItem, BatchPage, ExportSummary, ProfileItem, ReadyCount } from '../types';
 
 interface Failure {
   message: string;
@@ -10,38 +9,37 @@ interface Failure {
 }
 
 export function Export() {
-  const { user } = useAuth();
-  const isAdmin = user?.role === 'ADMIN';
-  const [profiles, setProfiles] = useState<OutputProfile[]>([]);
+  const [profiles, setProfiles] = useState<ProfileItem[]>([]);
   const [profileId, setProfileId] = useState('');
-  const [approved, setApproved] = useState<number | null>(null);
+  const [ready, setReady] = useState<ReadyCount | null>(null);
+  const [batches, setBatches] = useState<BatchPage | null>(null);
+  const [batchPage, setBatchPage] = useState(0);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [result, setResult] = useState<ExportSummary | null>(null);
   const [confirmExport, setConfirmExport] = useState(false);
-  const [confirmRe, setConfirmRe] = useState(false);
-  const [batchId, setBatchId] = useState('');
-  const [maybeDelivered, setMaybeDelivered] = useState<string | null>(null);
+  const [reTarget, setReTarget] = useState<BatchItem | null>(null);
+  const [useChosenProfile, setUseChosenProfile] = useState(false);
+  const [maybeDelivered, setMaybeDelivered] = useState<Set<number>>(new Set());
   const [force, setForce] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
 
-  const loadCount = useCallback(async () => {
-    try {
-      setApproved((await api.queue('APPROVED', 0, 1)).totalElements);
-    } catch (e) {
-      setFailure({ message: e instanceof Error ? e.message : 'could not count approved payments' });
-    }
+  const refresh = useCallback(async (page: number) => {
+    const [r, b] = await Promise.allSettled([api.exportReady(), api.exportBatches(page)]);
+    if (r.status === 'fulfilled') setReady(r.value);
+    if (b.status === 'fulfilled') setBatches(b.value);
+    const bad = [r, b].find((x) => x.status === 'rejected');
+    if (bad && bad.status === 'rejected') setFailure({ message: bad.reason instanceof Error ? bad.reason.message : 'could not load the export data' });
   }, []);
 
   useEffect(() => {
-    void loadCount();
-  }, [loadCount]);
+    void refresh(batchPage);
+  }, [refresh, batchPage]);
 
   useEffect(() => {
-    if (!isAdmin) return;
     let live = true;
     api
-      .outputProfiles()
+      .exportProfiles()
       .then((p) => {
         if (!live) return;
         setProfiles(p);
@@ -51,12 +49,12 @@ export function Export() {
     return () => {
       live = false;
     };
-  }, [isAdmin]);
+  }, []);
 
   const profileNumber = /^\d+$/.test(profileId) ? Number(profileId) : null;
-  const batchNumber = /^\d+$/.test(batchId) ? Number(batchId) : null;
+  const chosenName = profiles.find((p) => String(p.id) === profileId)?.name ?? '';
 
-  /** Runs one request at a time. A second click while one is running is ignored (the ref answers before React re-renders). */
+  /** One request at a time. The ref answers before React re-renders, so a double click cannot send two. */
   const guarded = async (action: () => Promise<ExportSummary>, onError?: (e: ApiError) => void) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -65,7 +63,7 @@ export function Export() {
     setResult(null);
     try {
       setResult(await action());
-      await loadCount();
+      await refresh(batchPage);
     } catch (e) {
       if (e instanceof ApiError) {
         setFailure({ message: e.message, code: e.code });
@@ -80,31 +78,35 @@ export function Export() {
   };
 
   const doExport = async () => {
-    setConfirmExport(false);
     if (profileNumber === null) return;
     await guarded(() => api.runExport(profileNumber));
+    setConfirmExport(false);
+  };
+
+  const openReExport = (b: BatchItem) => {
+    setUseChosenProfile(false);
+    setForce(false);
+    setReTarget(b);
   };
 
   const doReExport = async () => {
-    setConfirmRe(false);
-    if (batchNumber === null) return;
+    if (!reTarget) return;
+    const target = reTarget;
     const body: { outputProfileId?: number; force?: boolean } = {};
-    if (profileNumber !== null) body.outputProfileId = profileNumber;
-    const useForce = force && maybeDelivered === batchId;
-    if (useForce) body.force = true;
-    await guarded(() => api.reExport(batchNumber, body), (e) => {
-      if (e.code === 'FILE_MAYBE_DELIVERED') setMaybeDelivered(batchId);
+    if (useChosenProfile && profileNumber !== null) body.outputProfileId = profileNumber;
+    if (force && maybeDelivered.has(target.id)) body.force = true;
+    await guarded(() => api.reExport(target.id, body), (e) => {
+      if (e.code === 'FILE_MAYBE_DELIVERED') setMaybeDelivered((s) => new Set(s).add(target.id));
     });
+    setReTarget(null);
   };
 
-  const canExport = profileNumber !== null && (approved ?? 0) > 0 && !busy;
+  const canExport = profileNumber !== null && (ready?.approvedPayments ?? 0) > 0 && !busy;
 
   return (
     <main>
       <h1>Export</h1>
-      <p className="muted">
-        An export writes every approved payment to a file in the outbound folder and marks those payments as exported.
-      </p>
+      <p className="muted">An export writes every approved payment to a file in the outbound folder and marks those payments as exported.</p>
 
       <div role="alert" aria-live="assertive" className="errors">
         {failure && (
@@ -117,24 +119,18 @@ export function Export() {
 
       <fieldset>
         <legend>Export approved payments</legend>
-        {isAdmin ? (
-          <div className="field">
-            <label htmlFor="export-profile">Output profile</label>
-            <select id="export-profile" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
-              {profiles.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-          </div>
-        ) : (
-          <div className="field">
-            <label htmlFor="export-profile-id">Output profile ID</label>
-            <input id="export-profile-id" inputMode="numeric" value={profileId} onChange={(e) => setProfileId(e.target.value.trim())} />
-            <span className="help">Only an administrator can list the profiles. Ask for the ID of the profile to use.</span>
-          </div>
-        )}
+        <div className="field">
+          <label htmlFor="export-profile">Output profile</label>
+          <select id="export-profile" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </div>
         <p>
-          {approved === null ? 'Counting approved payments...' : `${approved} approved payments are ready to export.`}
+          {ready === null
+            ? 'Counting approved payments...'
+            : `${ready.approvedPayments} approved payments are ready to export, ${ready.approvedAllocations} rows in the file.`}
         </p>
         <button type="button" className="primary" disabled={!canExport} onClick={() => setConfirmExport(true)}>Export</button>
       </fieldset>
@@ -154,44 +150,84 @@ export function Export() {
         </section>
       )}
 
-      <fieldset>
-        <legend>Re-export an earlier batch</legend>
-        <p className="muted">
-          Use this when a file was lost or could not be published. The payments keep their status. The batch id is in the
-          message of the export that created it. The profile chosen above is used.
-        </p>
-        <div className="field">
-          <label htmlFor="batch-id">Batch id</label>
-          <input id="batch-id" inputMode="numeric" value={batchId}
-                 onChange={(e) => {
-                   setBatchId(e.target.value.trim());
-                   setForce(false);
-                 }} />
-        </div>
-        {maybeDelivered !== null && maybeDelivered === batchId && (
-          <div className="warn">
-            <p>
-              <strong>The ERP may already have this file.</strong> Check the ERP first. Forcing a regeneration writes the file
-              again and the ERP may book the same payments twice.
-            </p>
-            <div className="check">
-              <input id="force" type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
-              <label htmlFor="force">Force a new file even though it may already be delivered</label>
-            </div>
-          </div>
-        )}
-        <button type="button" disabled={batchNumber === null || busy} onClick={() => setConfirmRe(true)}>Re-export batch</button>
-      </fieldset>
+      <h2>Earlier exports</h2>
+      <p className="muted">
+        Re-export writes the rows of a batch again, for a file that was lost or could not be published. The payments keep their
+        status. A re-export uses the profile the batch was written with, unless you choose otherwise in the confirmation.
+      </p>
+      {!batches && <p className="notice">Loading...</p>}
+      {batches && batches.content.length === 0 && <p className="notice">No export has been made yet.</p>}
+      {batches && batches.content.length > 0 && (
+        <>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Batch</th>
+                <th scope="col">File</th>
+                <th scope="col">Profile</th>
+                <th scope="col" className="num">Rows</th>
+                <th scope="col" className="num">Payments</th>
+                <th scope="col">Created</th>
+                <th scope="col">By</th>
+                <th scope="col">Status</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {batches.content.map((b) => (
+                <tr key={b.id}>
+                  <td>{b.id}{b.reExport && b.sourceBatchId ? <span className="muted"> (re-export of {b.sourceBatchId})</span> : null}</td>
+                  <td>{b.fileName}</td>
+                  <td>{b.profileName}</td>
+                  <td className="num">{b.rows}</td>
+                  <td className="num">{b.payments}</td>
+                  <td>{b.createdAt}</td>
+                  <td>{b.createdBy}</td>
+                  <td>{b.published ? 'published' : <span className="flag">not published</span>}</td>
+                  <td>
+                    <button type="button" disabled={busy} onClick={() => openReExport(b)}>Re-export batch {b.id}</button>
+                    {maybeDelivered.has(b.id) && <span className="field-error"> The ERP may already have this file.</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <nav className="pager" aria-label="Batch pages">
+            <button type="button" disabled={batches.page <= 0} onClick={() => setBatchPage(batches.page - 1)}>Previous</button>
+            <span>Page {batches.page + 1} of {Math.max(batches.totalPages, 1)}</span>
+            <button type="button" disabled={batches.page + 1 >= batches.totalPages} onClick={() => setBatchPage(batches.page + 1)}>Next</button>
+          </nav>
+        </>
+      )}
 
       {confirmExport && (
-        <Confirm title="Export approved payments" confirmLabel="Export now" busy={busy} onConfirm={() => void doExport()} onCancel={() => setConfirmExport(false)}>
-          <p>This marks {approved} payments as exported and writes them to a file in the outbound folder.</p>
+        <Confirm title="Export approved payments" confirmLabel="Export now" busyLabel="Exporting..." busy={busy}
+                 onConfirm={() => void doExport()} onCancel={() => setConfirmExport(false)}>
+          <p>This marks {ready?.approvedPayments} payments as exported and writes them to a file in the outbound folder.</p>
         </Confirm>
       )}
-      {confirmRe && (
-        <Confirm title={`Re-export batch ${batchId}`} confirmLabel="Re-export now" danger busy={busy} onConfirm={() => void doReExport()} onCancel={() => setConfirmRe(false)}>
-          <p>This creates a second file for batch {batchId}. The ERP may import it again and book the same payments twice.</p>
-          {force && maybeDelivered === batchId && <p><strong>Force is on: the earlier file may already have been delivered.</strong></p>}
+      {reTarget && (
+        <Confirm title={`Re-export batch ${reTarget.id}`} confirmLabel="Re-export now" busyLabel="Re-exporting..." danger busy={busy}
+                 onConfirm={() => void doReExport()} onCancel={() => setReTarget(null)}>
+          <p>This creates a second file for batch {reTarget.id}. The ERP may import it again and book the same payments twice.</p>
+          <p className="muted">It uses the profile of the batch ({reTarget.profileName}).</p>
+          <div className="check">
+            <input id="re-chosen" type="checkbox" className="inline-check" checked={useChosenProfile} disabled={profileNumber === null}
+                   onChange={(e) => setUseChosenProfile(e.target.checked)} />
+            <label htmlFor="re-chosen">Use the profile chosen above ({chosenName}) instead</label>
+          </div>
+          {maybeDelivered.has(reTarget.id) && (
+            <div className="warn">
+              <p>
+                <strong>The ERP may already have this file.</strong> Check the ERP first. Forcing a regeneration writes the file
+                again and the ERP may book the same payments twice.
+              </p>
+              <div className="check">
+                <input id="force" type="checkbox" className="inline-check" checked={force} onChange={(e) => setForce(e.target.checked)} />
+                <label htmlFor="force">Force a new file even though it may already be delivered</label>
+              </div>
+            </div>
+          )}
         </Confirm>
       )}
     </main>

@@ -1,30 +1,50 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 interface Props {
   title: string;
   children: ReactNode;
   confirmLabel: string;
+  /** Shown on the confirm button while the request runs. The dialog stays open and cannot be cancelled meanwhile. */
+  busyLabel?: string;
   danger?: boolean;
   busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-/** A modal style confirmation. Focus starts on Cancel so a stray Enter never confirms. Escape cancels. */
-export function Confirm({ title, children, confirmLabel, danger, busy, onConfirm, onCancel }: Props) {
+/**
+ * A native modal dialog. The browser traps focus inside it and Escape asks to cancel. Focus starts on Cancel so a stray
+ * Enter never confirms, and goes back to the element that opened the dialog when it closes.
+ */
+export function Confirm({ title, children, confirmLabel, busyLabel, danger, busy, onConfirm, onCancel }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => cancel.current?.focus(), []);
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+
+  useEffect(() => {
+    const d = dialog.current;
+    if (d && !d.open) d.showModal();
+    cancel.current?.focus();
+    return () => {
+      if (d?.open) d.close();
+      if (opener && opener.isConnected) opener.focus();
+    };
+  }, [opener]);
+
   return (
-    <div className="dialog-backdrop">
-      <div role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" className="dialog"
-           onKeyDown={(e) => e.key === 'Escape' && onCancel()}>
-        <h2 id="confirm-title">{title}</h2>
-        <div>{children}</div>
-        <div className="actions">
-          <button type="button" ref={cancel} onClick={onCancel}>Cancel</button>
-          <button type="button" className={danger ? 'danger' : 'primary'} disabled={busy} onClick={onConfirm}>{confirmLabel}</button>
-        </div>
+    <dialog ref={dialog} role="alertdialog" aria-labelledby="confirm-title" className="dialog"
+            onCancel={(e) => {
+              e.preventDefault();
+              if (!busy) onCancel();
+            }}>
+      <h2 id="confirm-title">{title}</h2>
+      <div>{children}</div>
+      <div className="actions">
+        <button type="button" ref={cancel} disabled={busy} onClick={onCancel}>Cancel</button>
+        <button type="button" className={danger ? 'danger' : 'primary'} disabled={busy} onClick={onConfirm}>
+          {busy && busyLabel ? busyLabel : confirmLabel}
+        </button>
       </div>
-    </div>
+    </dialog>
   );
 }

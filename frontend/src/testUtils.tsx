@@ -16,6 +16,11 @@ export interface Call {
 export interface Reply {
   status?: number;
   json?: unknown;
+  /** A raw text body (used instead of json). */
+  text?: string;
+  headers?: Record<string, string>;
+  /** The answer is held back until this resolves, to test what the page shows while a request is in flight. */
+  wait?: Promise<unknown>;
 }
 
 export type Handler = (call: Call) => Reply | undefined;
@@ -48,6 +53,7 @@ export function mockFetch(handler: Handler): Mock {
     }
     const reply = handler(call);
     if (!reply) throw new Error(`unhandled request ${call.method} ${call.path}`);
+    if (reply.wait) await reply.wait;
     return toResponse(reply);
   });
   vi.stubGlobal('fetch', fn);
@@ -56,8 +62,8 @@ export function mockFetch(handler: Handler): Mock {
 
 function toResponse(r: Reply): Response {
   const status = r.status ?? 200;
-  const body = r.json === undefined ? null : JSON.stringify(r.json);
-  return new Response(body, { status, headers: { 'Content-Type': 'application/json' } });
+  const body = r.text !== undefined ? r.text : r.json === undefined ? null : JSON.stringify(r.json);
+  return new Response(body, { status, headers: { 'Content-Type': 'application/json', ...r.headers } });
 }
 
 /** Answers /api/me with an admin. Use as the fall-through of a handler. */

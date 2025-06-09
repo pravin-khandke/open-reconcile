@@ -1,6 +1,6 @@
 import type {
-  ApproveRequest, EditRequest, ExportSummary, ImportFile, ImportPage, InputProfile, InputProfileBody, LinkRequest,
-  OutputProfile, OutputProfileBody, PaymentDetail, PluginView, QueuePage, Status, User, UserView,
+  ApproveRequest, EditRequest, BatchPage, ExportSummary, ImportFile, ImportPage, InputProfile, InputProfileBody, LinkRequest,
+  OutputProfile, OutputProfileBody, PaymentDetail, PluginView, ProfileItem, QueuePage, ReadyCount, Status, User, UserView,
 } from './types';
 
 /** An error answer from the server. The message is the server's own `error` text. */
@@ -65,6 +65,58 @@ async function request<T>(method: string, path: string, options: Options = {}): 
     throw new ApiError(res.status, err.error ?? err.message ?? fallback, err.code, fields);
   }
   return json as T;
+}
+
+/** Turns a Content-Disposition header into a safe file name: no path, no odd characters, never empty. */
+export function safeFileName(header: string | null, fallback: string): string {
+  let name = '';
+  const star = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(header ?? '');
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(header ?? '');
+  const raw = star?.[1] ?? plain?.[1] ?? '';
+  try {
+    name = star ? decodeURIComponent(raw) : raw;
+  } catch {
+    name = raw;
+  }
+  name = name.split(/[\\/]/).pop() ?? '';
+  name = name.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+/, '').slice(0, 100);
+  return name || fallback;
+}
+
+/** GET a file with the session cookie. Errors come back as ApiError like every other call (a 401 ends the session). */
+async function download(path: string, fallbackName: string): Promise<{ blob: Blob; fileName: string }> {
+  let res: Response;
+  try {
+    res = await fetch(path, { method: 'GET', credentials: 'same-origin' });
+  } catch {
+    throw new ApiError(0, 'could not reach the server');
+  }
+  if (!res.ok) {
+    if (res.status === 401) unauthorizedHandler?.();
+    let err: { error?: string; code?: string } = {};
+    try {
+      err = JSON.parse(await res.text()) as typeof err;
+    } catch {
+      err = {};
+    }
+    throw new ApiError(res.status, err.error ?? `download failed (${res.status})`, err.code);
+  }
+  return { blob: await res.blob(), fileName: safeFileName(res.headers.get('Content-Disposition'), fallbackName) };
+}
+
+/** Saves a downloaded file through a temporary object URL, which is revoked straight after. */
+export function saveBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 const payment = (id: number) => `/api/review/payments/${id}`;
@@ -135,7 +187,13 @@ export const api = {
   },
   imports: (page = 0, size = 20) => request<ImportPage>('GET', `/api/imports?page=${page}&size=${size}`),
   importStatus: (id: number) => request<ImportFile>('GET', `/api/imports/${id}`),
+  downloadInputProfile: (id: number) => download(`/api/admin/input-profiles/${id}/export`, 'input-profile.json'),
+  downloadOutputProfile: (id: number) => download(`/api/admin/output-profiles/${id}/export`, 'output-profile.json'),
+  importProfiles: () => request<ProfileItem[]>('GET', '/api/imports/profiles'),
   // export
+  exportProfiles: () => request<ProfileItem[]>('GET', '/api/export/profiles'),
+  exportBatches: (page = 0, size = 20) => request<BatchPage>('GET', `/api/export/batches?page=${page}&size=${size}`),
+  exportReady: () => request<ReadyCount>('GET', '/api/export/ready'),
   runExport: (outputProfileId: number) => request<ExportSummary>('POST', '/api/export', { body: { outputProfileId } }),
   reExport: (batchId: number, body: { outputProfileId?: number; force?: boolean }) =>
     request<ExportSummary>('POST', `/api/export/batches/${batchId}/re-export`, { body }),

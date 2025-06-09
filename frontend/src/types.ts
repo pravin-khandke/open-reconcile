@@ -213,3 +213,35 @@ export interface ExportSummary {
   payments: number;
   message: string | null;
 }
+
+export interface ProfileItem {
+  id: number;
+  name: string;
+  format: ProfileFormat;
+}
+
+export interface BatchItem {
+  id: number;
+  profileName: string;
+  fileName: string;
+  rows: number;
+  payments: number;
+  createdAt: string;
+  createdBy: string;
+  reExport: boolean;
+  published: boolean;
+  sourceBatchId?: number | null;
+}
+
+export interface BatchPage {
+  content: BatchItem[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface ReadyCount {
+  approvedPayments: number;
+  approvedAllocations: number;
+}
