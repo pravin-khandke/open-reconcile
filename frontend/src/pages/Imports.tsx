@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api';
-import { useAuth } from '../auth';
 import { Alert, Status } from '../components/Alert';
-import type { ImportFile, ImportPage, InputProfile } from '../types';
+import type { ImportFile, ImportPage, ProfileItem } from '../types';
 
 const POLL_MS = 3000;
 const MAX_POLL_MS = 30000;
@@ -30,11 +29,10 @@ function Outcome({ f }: { f: ImportFile }) {
 }
 
 export function Imports() {
-  const { user } = useAuth();
-  const isAdmin = user?.role === 'ADMIN';
   const [data, setData] = useState<ImportPage | null>(null);
   const [page, setPage] = useState(0);
-  const [profiles, setProfiles] = useState<InputProfile[]>([]);
+  const [profiles, setProfiles] = useState<ProfileItem[]>([]);
+  const [profileNote, setProfileNote] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,14 +56,15 @@ export function Imports() {
   }, [load, page]);
 
   useEffect(() => {
-    // Reviewers cannot read the admin profile list, so only admins get the profile choice.
-    if (!isAdmin) return;
     let live = true;
-    api.inputProfiles().then((p) => live && setProfiles(p)).catch(() => undefined);
+    api
+      .importProfiles()
+      .then((p) => live && setProfiles(p))
+      .catch(() => live && setProfileNote('Could not load the input profiles. You can still upload: the file type is detected automatically.'));
     return () => {
       live = false;
     };
-  }, [isAdmin]);
+  }, []);
 
   const activeIds = useMemo(() => (data?.content ?? []).filter((f) => ACTIVE.has(f.status)).map((f) => f.id), [data]);
   const activeKey = activeIds.join(',');
@@ -115,8 +114,16 @@ export function Imports() {
       setChosen(null);
       if (fileInput.current) fileInput.current.value = '';
       setFailures(0);
-      setPage(0);
-      await load(0);
+      if (page === 0) {
+        // the answer is the new row: show it without asking for the list again
+        setData((d) => {
+          const rest = (d?.content ?? []).filter((f) => f.id !== row.id);
+          const total = (d?.totalElements ?? 0) + (rest.length === (d?.content.length ?? 0) ? 1 : 0);
+          return { page: 0, size: d?.size ?? 20, totalPages: Math.max(d?.totalPages ?? 1, 1), totalElements: total, content: [row, ...rest] };
+        });
+      } else {
+        setPage(0);
+      }
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'the upload failed');
     } finally {
@@ -136,17 +143,15 @@ export function Imports() {
               <input id="import-file" type="file" ref={fileInput} onChange={(e) => setChosen(e.target.files?.[0] ?? null)} />
               <span className="help">The server checks the content and picks the matching plugin. A same file is never imported twice.</span>
             </div>
-            {isAdmin && (
-              <div className="field">
-                <label htmlFor="import-profile">Input profile (optional)</label>
-                <select id="import-profile" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
-                  <option value="">Detect automatically</option>
-                  {profiles.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-              </div>
-            )}
+            <div className="field">
+              <label htmlFor="import-profile">Input profile (optional)</label>
+              <select id="import-profile" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
+                <option value="">Detect automatically</option>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </div>
             <div className="field">
               <label htmlFor="import-currency">Currency (optional)</label>
               <input id="import-currency" value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value)} />
@@ -158,6 +163,7 @@ export function Imports() {
       </form>
       <Alert message={message} />
       <Status message={status} />
+      {profileNote && <p className="notice">{profileNote}</p>}
       {!data && !message && <p className="notice">Loading...</p>}
       {data && data.content.length === 0 && <p className="notice">No imports yet.</p>}
       {data && data.content.length > 0 && (
