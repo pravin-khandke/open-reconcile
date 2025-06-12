@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, ApiError } from '../../api';
+import { api, ApiError, saveBlob } from '../../api';
 import { Alert, Status } from '../../components/Alert';
 import { Confirm } from '../../components/Confirm';
 import type { InputProfile, InputProfileBody, OutputColumn, OutputProfile, OutputProfileBody, ProfileFormat, ProfileKind } from '../../types';
@@ -411,8 +411,17 @@ export function Profiles() {
     }
   };
 
+  const download = async (id: number) => {
+    setMessage(null);
+    try {
+      const file = await (tab === 'input' ? api.downloadInputProfile(id) : api.downloadOutputProfile(id));
+      saveBlob(file.blob, file.fileName);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'could not download the profile');
+    }
+  };
+
   const list = tab === 'input' ? inputs : outputs;
-  const base = tab === 'input' ? '/api/admin/input-profiles' : '/api/admin/output-profiles';
   const editingInput = editing?.kind === 'edit' ? inputs?.find((p) => p.id === editing.id) ?? null : null;
   const editingOutput = editing?.kind === 'edit' ? outputs?.find((p) => p.id === editing.id) ?? null : null;
 
@@ -446,7 +455,7 @@ export function Profiles() {
                 <td>{p.version}</td>
                 <td className="row-actions">
                   <button type="button" aria-label={`Edit ${p.name}`} onClick={() => { setEditing({ kind: 'edit', id: p.id }); setConflict(false); setStatus(null); }}>Edit</button>
-                  <a href={`${base}/${p.id}/export`} download aria-label={`Export JSON of ${p.name}`}>Export JSON</a>{' '}
+                  <button type="button" aria-label={`Export JSON of ${p.name}`} onClick={() => void download(p.id)}>Export JSON</button>
                   <button type="button" className="danger" aria-label={`Delete ${p.name}`} disabled={busy} onClick={() => setDeleting({ id: p.id, name: p.name })}>Delete</button>
                 </td>
               </tr>
