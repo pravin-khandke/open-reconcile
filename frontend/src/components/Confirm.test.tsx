@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
@@ -43,8 +43,10 @@ describe('Confirm', () => {
   it('escape_cancels', async () => {
     render(<Harness />);
     await userEvent.click(screen.getByRole('button', { name: 'Open' }));
-    screen.getByRole('alertdialog').dispatchEvent(new Event('cancel', { cancelable: true }));
-    await screen.findByRole('button', { name: 'Open' });
+    const dialog = screen.getByRole('alertdialog');
+    act(() => {
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    });
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });
