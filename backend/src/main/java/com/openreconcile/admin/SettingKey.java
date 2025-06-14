@@ -17,6 +17,7 @@ public enum SettingKey {
     DEFAULT_CURRENCY("INR"),
     INBOUND_PATH("/data/inbound"),
     OUTBOUND_PATH("/data/outbound"),
+    OUTBOUND_FILE_MODE("0640"),
     PLUGIN_PATH("/data/plugins"),
     INBOUND_POLL_SECONDS("30"),
     OCR_LANGUAGE("eng"),
@@ -25,6 +26,7 @@ public enum SettingKey {
 
     private static final Pattern INT = Pattern.compile("\\d{1,9}");
     private static final Pattern OCR_LANG = Pattern.compile("[a-z]{3}(\\+[a-z]{3})*");
+    private static final Pattern MODE = Pattern.compile("[0-7]{3,4}");
     private static final Pattern CODE = Pattern.compile("[A-Z]{3}");
 
     private final String defaultValue;
@@ -59,6 +61,7 @@ public enum SettingKey {
             case ENABLED_CURRENCIES -> validateCurrencyList(value);
             case DEFAULT_CURRENCY -> validCode(value) ? null : "must be a valid uppercase ISO 4217 code";
             case INBOUND_PATH, OUTBOUND_PATH, PLUGIN_PATH -> validatePath(value);
+            case OUTBOUND_FILE_MODE -> MODE.matcher(value).matches() ? null : "must be an octal file mode such as 0640";
             case INBOUND_POLL_SECONDS -> intRange(value, 5, 3600, "an integer from 5 to 3600");
             case OCR_LANGUAGE -> OCR_LANG.matcher(value).matches()
                     ? null : "must look like eng or eng+hin (lowercase 3-letter codes)";

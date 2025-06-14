@@ -8,7 +8,8 @@ import org.hibernate.type.SqlTypes;
 
 /**
  * Describes the file written for an ERP import. The delimiter, encoding, BOM and decimal separator only apply
- * to CSV. Dates use {@code dateFormat} (a java.time pattern made of y, M, d and separators) as text in CSV and
+ * to CSV. The flag {@code utf8Bom} (column utf8_bom) writes a byte order mark for UTF-8 (EF BB BF) and for UTF-16LE
+ * (FF FE) and is refused for the other encodings. Dates use {@code dateFormat} (a java.time pattern made of y, M, d and separators) as text in CSV and
  * as the cell number format in XLS and XLSX.
  */
 @Entity
