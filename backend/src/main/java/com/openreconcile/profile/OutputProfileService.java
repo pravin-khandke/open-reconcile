@@ -99,7 +99,7 @@ public class OutputProfileService {
 
     private static boolean formats(String pattern) {
         try {
-            DateTimeFormatter.ofPattern(pattern).format(LocalDate.of(2025, 1, 5));
+            DateTimeFormatter.ofPattern(pattern, java.util.Locale.ROOT).format(LocalDate.of(2025, 1, 5));
             return true;
         } catch (IllegalArgumentException | java.time.DateTimeException e) {
             return false;
