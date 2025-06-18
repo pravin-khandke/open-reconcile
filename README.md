@@ -48,6 +48,8 @@ The built-in plugin `check-ocr` reads scanned checks from `.pdf`, `.png`, `.jpg`
 
 Retention: the original uploads are kept under `APP_STORAGE_DIR` (default `/data/uploads`) and deleted by a daily job (03:15, change with `APP_RETENTION_CRON`) once they are older than `RETENTION_DAYS`. Payments, invoices, import rows and the audit log are kept.
 
+Export: `POST /api/export` (admin or reviewer) writes every APPROVED payment to `OUTBOUND_PATH` with an output profile (one row per confirmed allocation) and marks the payments EXPORTED. The file is written as a hidden `.export-<n>.tmp`, the database commit happens, and only then the file is renamed to `<profile>_<yyyyMMdd-HHmmss>_<batchId>.<csv|xls|xlsx>`, so a visible file always belongs to a committed batch. Point the ERP pickup at that folder and ignore names that start with a dot. If the rename fails the call answers 500 PUBLISH_FAILED with the batch id (the payments stay EXPORTED): fix the folder and call `POST /api/export/batches/{id}/re-export`, or restart the application (it publishes pending batches and removes orphan temp files at startup). `OUTBOUND_FILE_MODE` (default `0640`, octal) sets the permissions of the files on POSIX file systems. CSV cells that start with `=`, `+`, `-`, `@`, tab or CR get a leading `'` (formula injection), Excel cells keep the text and use the quote prefix style.
+
 ## Development
 
 Requires JDK 21 or newer and Docker (the tests start PostgreSQL through Testcontainers).
