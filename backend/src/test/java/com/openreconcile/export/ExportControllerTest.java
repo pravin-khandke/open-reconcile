@@ -108,4 +108,33 @@ class ExportControllerTest extends ExportTestBase {
                 .andExpect(content().string(not(containsString(out.toString())))).andExpect(jsonPath("$.code").value("OUTBOUND_UNAVAILABLE"));
         assertThat(count("SELECT count(*) FROM payment WHERE status = 'APPROVED'")).isEqualTo(1);
     }
+
+    @Test
+    void re_export_needs_a_login_and_the_ajax_header_and_a_known_batch() throws Exception {
+        approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        long batch = export.export(prof.getId(), "boss").batchId();
+        String url = "/api/export/batches/" + batch + "/re-export";
+        mvc.perform(post(url).header("X-Requested-With", "XMLHttpRequest")).andExpect(status().isUnauthorized());
+        mvc.perform(post(url).session(reviewer)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/export/batches/987654/re-export").session(reviewer).header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
+        assertThat(count("SELECT count(*) FROM export_batch")).isEqualTo(1);
+    }
+
+    @Test
+    void re_export_returns_the_new_batch_summary_without_a_server_path() throws Exception {
+        long p = approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        long batch = export.export(prof.getId(), "boss").batchId();
+        mvc.perform(post("/api/export/batches/" + batch + "/re-export").session(reviewer).header("X-Requested-With", "XMLHttpRequest"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rows").value(1)).andExpect(jsonPath("$.payments").value(1))
+                .andExpect(jsonPath("$.batchId").value(org.hamcrest.Matchers.not(batch)))
+                .andExpect(jsonPath("$.fileName").value(org.hamcrest.Matchers.endsWith(".csv")))
+                .andExpect(content().string(not(containsString(out.toString())))).andExpect(content().string(not(containsString("/"))));
+        mvc.perform(post("/api/export/batches/" + batch + "/re-export").session(admin).header("X-Requested-With", "XMLHttpRequest")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"outputProfileId\":" + prof.getId() + "}")).andExpect(status().isOk());
+        assertThat(statusOf(p)).isEqualTo("EXPORTED");
+        assertThat(files()).hasSize(3);
+    }
 }

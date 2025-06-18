@@ -8,6 +8,7 @@ import com.openreconcile.ingest.RequireAjaxHeader;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -40,7 +41,29 @@ public class ExportController {
             throw ExportException.badRequest("the request body has unknown or mistyped fields");
         }
         if (req == null || req.outputProfileId() == null) throw ExportException.badRequest("outputProfileId is required");
-        ExportResult r = service.export(req.outputProfileId(), auth.getName());
+        return summary(service.export(req.outputProfileId(), auth.getName()));
+    }
+
+    /**
+     * Writes the rows of an earlier batch again to a new file: the recovery path when a file was lost or could not
+     * be published. The body is optional: {@code {"outputProfileId": n}} picks another profile, the batch's own is
+     * the default. Statuses do not change.
+     */
+    @PostMapping("/batches/{id}/re-export")
+    @RequireAjaxHeader(multipart = false)
+    public Map<String, Object> reExport(@PathVariable("id") long id, @RequestBody(required = false) JsonNode body, Authentication auth) {
+        ExportRequest req = null;
+        if (body != null && !body.isNull()) {
+            try {
+                req = STRICT.treeToValue(body, ExportRequest.class);
+            } catch (JsonProcessingException | IllegalArgumentException e) {
+                throw ExportException.badRequest("the request body has unknown or mistyped fields");
+            }
+        }
+        return summary(service.reExport(req == null ? null : req.outputProfileId(), id, auth.getName()));
+    }
+
+    private static Map<String, Object> summary(ExportResult r) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("batchId", r.batchId());
         out.put("fileName", r.fileName());
