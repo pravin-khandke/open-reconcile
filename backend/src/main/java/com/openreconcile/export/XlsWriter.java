@@ -72,6 +72,9 @@ final class XlsWriter {
         Font bold = wb.createFont();
         bold.setBold(true);
         headerStyle.setFont(bold);
+        CellStyle headerQuoteStyle = wb.createCellStyle();
+        headerQuoteStyle.setFont(bold);
+        headerQuoteStyle.setQuotePrefixed(true);
 
         List<ColumnSpec> cols = p.getColumns();
         ExportField[] fields = cols.stream().map(ColumnSpec::exportField).toArray(ExportField[]::new);
@@ -90,7 +93,7 @@ final class XlsWriter {
                 Cell c = h.createCell(i);
                 String label = cols.get(i).label();
                 c.setCellValue(label);
-                c.setCellStyle(Cells.risky(label) ? quoteStyle : headerStyle);
+                c.setCellStyle(Cells.risky(label) ? headerQuoteStyle : headerStyle);
             }
         }
         for (ExportRow row : rows) {
