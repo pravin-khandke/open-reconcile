@@ -37,6 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -80,7 +81,7 @@ public class ExportService {
     private static final Logger log = LoggerFactory.getLogger(ExportService.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
-    private static final Pattern TEMP_NAME = Pattern.compile("\\.export-[A-Za-z0-9_]+\\.tmp");
+    private static final Pattern TEMP_NAME = Pattern.compile("\\.export-\\d+\\.tmp");
     private static final Duration STARTUP_MIN_AGE = Duration.ofMinutes(5);
 
     private static final String ROWS_SQL = "SELECT p.id, p.date, coalesce(nullif(btrim(p.reference), ''), nullif(btrim(p.utr), ''),"
@@ -100,6 +101,7 @@ public class ExportService {
     /** Test seams: run as the last step inside the transaction (before the commit) and right before the rename. */
     private volatile Consumer<Path> beforeCommitHook;
     private volatile Consumer<Path> beforePublishHook;
+    private volatile Runnable afterCommitHook;
 
     public ExportService(JdbcTemplate jdbc, PlatformTransactionManager tm, SettingsService settings,
                          OutputProfileService profiles, AuditService audit) {
@@ -114,6 +116,8 @@ public class ExportService {
 
     void setBeforePublishHook(Consumer<Path> hook) { this.beforePublishHook = hook; }
 
+    void setAfterCommitHook(Runnable hook) { this.afterCommitHook = hook; }
+
     /** Exports every APPROVED payment with the given profile. {@code actor} is the user name for the audit. */
     public ExportResult export(Long outputProfileId, String actor) {
         return run(outputProfileId, null, actor);
@@ -125,13 +129,56 @@ public class ExportService {
      */
     public ExportResult reExport(Long outputProfileId, Long batchId, String actor) {
         if (batchId == null) throw ExportException.badRequest("batch id is required");
-        Long profileId = outputProfileId;
-        if (profileId == null) {
-            List<Long> l = jdbc.queryForList("SELECT profile_id FROM export_batch WHERE id = ?", Long.class, batchId);
-            if (l.isEmpty()) throw ExportException.notFound("the export batch does not exist");
-            profileId = l.get(0);
-        }
+        List<Map<String, Object>> found = jdbc.queryForList("SELECT profile_id, published FROM export_batch WHERE id = ?", batchId);
+        if (found.isEmpty()) throw ExportException.notFound("the export batch does not exist");
+        if (!(Boolean) found.get(0).get("published")) return recover(batchId, actor);
+        Long profileId = outputProfileId != null ? outputProfileId : ((Number) found.get(0).get("profile_id")).longValue();
         return run(profileId, batchId, actor);
+    }
+
+    /**
+     * Re-export of a batch that was committed but never published: that same batch is finished (its own temp file
+     * is renamed, or, when the temp file is gone, the file is written again from the CONFIRMED allocations into the
+     * same batch). No new batch and no second file: the ERP must see this payment set once.
+     */
+    private ExportResult recover(long batchId, String actor) {
+        Path dir = outboundDir();
+        Map<String, Object> b = jdbc.queryForMap("SELECT profile_id, file_name, temp_file_name, row_count, payment_count FROM export_batch WHERE id = ?", batchId);
+        String finalName = (String) b.get("file_name");
+        String tempName = (String) b.get("temp_file_name");
+        boolean tempThere = tempName != null && Files.exists(dir.resolve(tempName));
+        if (!tempThere && !Files.exists(dir.resolve(finalName))) {
+            OutputProfile profile = profiles.findById(((Number) b.get("profile_id")).longValue()).orElse(null);
+            if (profile == null) throw ExportException.notFound("the output profile of the batch does not exist");
+            try {
+                profiles.validate(profile);
+            } catch (IllegalArgumentException e) {
+                throw ExportException.badRequest(e.getMessage());
+            }
+            AtomicReference<Path> tmp = new AtomicReference<>();
+            try {
+                tempName = tx.execute(st -> {
+                    List<Long> ids = lockBatchPayments(batchId);
+                    Path t = writeTemp(profile, loadRows(ids), dir, tmp);
+                    jdbc.update("UPDATE export_batch SET temp_file_name = ? WHERE id = ?", t.getFileName().toString(), batchId);
+                    return t.getFileName().toString();
+                });
+            } catch (RuntimeException e) {
+                deleteQuietly(tmp.get());
+                if (e instanceof ExportException ee) throw ee;
+                throw ExportException.failed("the export file could not be written again", e);
+            }
+        }
+        publish(dir, batchId, tempName, finalName);
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("batchId", batchId);
+        d.put("file", finalName);
+        d.put("reExport", true);
+        d.put("originalBatchId", batchId);
+        d.put("recoveredUnpublishedBatch", true);
+        audit.record(actor, "EXPORT", "export_batch", String.valueOf(batchId), json(d));
+        return new ExportResult(dir.resolve(finalName), batchId, ((Number) b.get("row_count")).intValue(),
+                ((Number) b.get("payment_count")).intValue(), "published the file of batch " + batchId);
     }
 
     private record Pending(long batchId, String tempName, String finalName, int rows, int payments, String message) {}
@@ -146,14 +193,29 @@ public class ExportService {
         }
         Path dir = outboundDir();
         AtomicReference<Path> tmp = new AtomicReference<>();
+        AtomicBoolean bodyDone = new AtomicBoolean();
         Pending pending;
         try {
-            pending = tx.execute(st -> inTransaction(profile, reExportOf, actor, dir, tmp));
+            pending = tx.execute(st -> {
+                Pending p = inTransaction(profile, reExportOf, actor, dir, tmp);
+                bodyDone.set(true);
+                return p;
+            });
+            Runnable h = afterCommitHook;
+            if (h != null) h.run();
         } catch (RuntimeException e) {
-            cleanUpAfterFailure(tmp.get());
-            if (e instanceof ExportException ee) throw ee;
-            log.error("export failed and was rolled back", e);
-            throw ExportException.failed("the export failed and was rolled back: no payment was marked exported and no file was left", e);
+            // An error before the commit statement rolled everything back: the temp file can go. An error in or after the
+            // commit phase may hide a successful commit: finish the batch if it exists, else keep the temp file for the sweep.
+            pending = bodyDone.get() ? committedBatch(tmp.get()) : null;
+            if (pending == null) {
+                if (!bodyDone.get()) deleteQuietly(tmp.get());
+                if (e instanceof ExportException ee) throw ee;
+                log.error("export failed", e);
+                throw ExportException.failed(bodyDone.get()
+                        ? "the export failed while committing and was rolled back: nothing was published and no batch was recorded. Run the export again."
+                        : "the export failed and was rolled back: no payment was marked exported and no file was left", e);
+            }
+            log.warn("commit reported an error but batch {} exists, publishing it", pending.batchId());
         }
         if (pending == null) return ExportResult.empty("there are no approved payments to export");
         Path target = dir.resolve(pending.finalName());
@@ -173,20 +235,8 @@ public class ExportService {
         String finalName = slug(profile.getName()) + "_" + LocalDateTime.now(ZoneOffset.UTC).format(STAMP) + "_" + batchId
                 + "." + profile.getFormat().name().toLowerCase(Locale.ROOT);
         if (!dir.resolve(finalName).getParent().equals(dir)) throw ExportException.failed("the file name is not valid", null);
-        try {
-            Path tmp = Files.createTempFile(dir, ".export-", ".tmp");
-            tmpRef.set(tmp);
-            applyMode(tmp);
-            try (FileOutputStream fos = new FileOutputStream(tmp.toFile())) {
-                if (profile.getFormat() == ProfileFormat.CSV) CsvWriter.write(profile, rows, fos);
-                else XlsWriter.write(profile, rows, fos);
-                fos.flush();
-                fos.getFD().sync();
-            }
-            jdbc.update("UPDATE export_batch SET file_name = ?, temp_file_name = ? WHERE id = ?", finalName, tmp.getFileName().toString(), batchId);
-        } catch (IOException e) {
-            throw ExportException.failed("the export file could not be written to the outbound folder", e);
-        }
+        Path written = writeTemp(profile, rows, dir, tmpRef);
+        jdbc.update("UPDATE export_batch SET file_name = ?, temp_file_name = ? WHERE id = ?", finalName, written.getFileName().toString(), batchId);
         if (reExportOf == null) {
             int n = jdbc.update("UPDATE payment SET status = 'EXPORTED', exported_at = now(), exported_by = ?, version = version + 1"
                     + " WHERE id = ANY(?) AND status = 'APPROVED'", ps -> {
@@ -214,15 +264,39 @@ public class ExportService {
                 (reExportOf == null ? "exported " : "re-exported ") + rows.size() + " rows for " + ids.size() + " payments");
     }
 
+    /** Writes the rows to a new hidden temp file in the outbound folder: mode applied, fsynced. */
+    private Path writeTemp(OutputProfile profile, List<ExportRow> rows, Path dir, AtomicReference<Path> tmpRef) {
+        try {
+            Path tmp = Files.createTempFile(dir, ".export-", ".tmp");
+            tmpRef.set(tmp);
+            applyMode(tmp);
+            try (FileOutputStream fos = new FileOutputStream(tmp.toFile())) {
+                if (profile.getFormat() == ProfileFormat.CSV) CsvWriter.write(profile, rows, fos);
+                else XlsWriter.write(profile, rows, fos);
+                fos.flush();
+                fos.getFD().sync();
+            }
+            return tmp;
+        } catch (IOException e) {
+            throw ExportException.failed("the export file could not be written to the outbound folder", e);
+        }
+    }
+
     /** Rename the committed batch's temp file to its final name, fsync the folder and mark the batch published. */
     private void publish(Path dir, long batchId, String tempName, String finalName) {
-        Path tmp = dir.resolve(tempName);
         Path target = dir.resolve(finalName);
         try {
             Consumer<Path> hook = beforePublishHook;
             if (hook != null) hook.accept(target);
-            moveAtomically(tmp, target);
-            syncDirectory(dir);
+            Path tmp = tempName == null ? null : dir.resolve(tempName);
+            if (tmp == null || !Files.exists(tmp)) {
+                // the rename already happened (a crash before the flag was set): only the flag is missing
+                if (!Files.exists(target)) throw new IOException("neither the temp file nor the final file exists");
+            } else {
+                if (Files.exists(target)) throw new IOException("the final file already exists and is never overwritten");
+                moveAtomically(tmp, target);
+                syncDirectory(dir);
+            }
             jdbc.update("UPDATE export_batch SET published = TRUE, temp_file_name = NULL WHERE id = ?", batchId);
         } catch (IOException | RuntimeException e) {
             log.error("batch {} is committed but its file could not be published", batchId, e);
@@ -249,17 +323,18 @@ public class ExportService {
         }
     }
 
-    /** The temp file of a failed transaction is deleted unless the batch turns out to be committed (or we cannot tell). */
-    private void cleanUpAfterFailure(Path tmp) {
-        if (tmp == null) return;
+    /** The batch that owns this temp file, or null when there is none or the question cannot be answered. */
+    private Pending committedBatch(Path tmp) {
+        if (tmp == null) return null;
         try {
-            Integer n = jdbc.queryForObject("SELECT count(*) FROM export_batch WHERE temp_file_name = ?", Integer.class, tmp.getFileName().toString());
-            if (n != null && n > 0) return;
+            List<Pending> l = jdbc.query("SELECT id, file_name, row_count, payment_count FROM export_batch WHERE temp_file_name = ?",
+                    (rs, i) -> new Pending(rs.getLong(1), tmp.getFileName().toString(), rs.getString(2), rs.getInt(3), rs.getInt(4),
+                            "exported " + rs.getInt(3) + " rows for " + rs.getInt(4) + " payments"), tmp.getFileName().toString());
+            return l.isEmpty() ? null : l.get(0);
         } catch (RuntimeException e) {
-            log.warn("could not tell if the export was committed, the temp file is kept for the reconciler: {}", e.toString());
-            return;
+            log.warn("could not tell if the export was committed, the temp file is kept for the sweep: {}", e.toString());
+            return null;
         }
-        deleteQuietly(tmp);
     }
 
     /** Applies OUTBOUND_FILE_MODE where the file system has POSIX permissions. */
@@ -315,6 +390,10 @@ public class ExportService {
             if (tempName != null) referenced.add(tempName);
             try {
                 boolean tmpThere = tempName != null && Files.exists(dir.resolve(tempName));
+                if (tmpThere && Files.exists(dir.resolve(finalName))) {
+                    log.warn("batch {} has a temp file and a final file: the final file is never overwritten", id);
+                    continue;
+                }
                 if (tmpThere) {
                     moveAtomically(dir.resolve(tempName), dir.resolve(finalName));
                     syncDirectory(dir);
@@ -333,6 +412,9 @@ public class ExportService {
                 String name = f.getFileName().toString();
                 if (!TEMP_NAME.matcher(name).matches() || referenced.contains(name) || !Files.isRegularFile(f)) continue;
                 if (Instant.now().minus(minAge).isBefore(Files.getLastModifiedTime(f).toInstant())) continue;
+                // ask again right before the delete: a batch may have been committed meanwhile
+                Integer n = jdbc.queryForObject("SELECT count(*) FROM export_batch WHERE temp_file_name = ?", Integer.class, name);
+                if (n == null || n > 0) continue;
                 deleteQuietly(f);
             }
         } catch (IOException | RuntimeException e) {
