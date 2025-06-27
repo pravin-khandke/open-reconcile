@@ -185,13 +185,13 @@ class ExportPublishTest extends ExportTestBase {
     }
 
     @Test
-    void re_exporting_an_unpublished_batch_whose_temp_file_is_gone_regenerates_it_in_the_same_batch() throws Exception {
+    void re_exporting_an_unpublished_batch_with_both_files_gone_regenerates_it_in_the_same_batch_when_forced() throws Exception {
         long p = approved(DAY, "A", "3.00", "1.00", "2.00");
         OutputProfile prof = csvProfile("PAYER", "P", "APPLIED_AMOUNT", "A");
         long batch = failPublish(p, prof);
         deleteTree(out.resolve(column(batch, "file_name")));
         Files.delete(out.resolve(column(batch, "temp_file_name")));
-        ExportResult r = export.reExport(null, batch, "rev");
+        ExportResult r = export.reExport(null, batch, true, "rev");
         assertThat(r.batchId()).isEqualTo(batch);
         assertThat(count("SELECT count(*) FROM export_batch")).isEqualTo(1);
         assertThat(names()).containsExactly(column(batch, "file_name"));
@@ -239,5 +239,122 @@ class ExportPublishTest extends ExportTestBase {
         assertThat(r.batchId()).isNotNull();
         assertThat(names()).containsExactly(r.fileName());
         assertThat(jdbc.queryForObject("SELECT published FROM export_batch WHERE id = ?", Boolean.class, r.batchId())).isTrue();
+    }
+
+    private void breakFlagUpdate() {
+        jdbc.execute("CREATE OR REPLACE FUNCTION fail_publish_flag() RETURNS trigger AS $$ BEGIN IF NEW.published AND NOT OLD.published THEN"
+                + " RAISE EXCEPTION 'injected flag failure'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql");
+        jdbc.execute("CREATE TRIGGER fail_publish_flag BEFORE UPDATE ON export_batch FOR EACH ROW EXECUTE FUNCTION fail_publish_flag()");
+    }
+
+    private void fixFlagUpdate() {
+        jdbc.execute("DROP TRIGGER IF EXISTS fail_publish_flag ON export_batch");
+    }
+
+    @Test
+    void a_failed_flag_update_after_the_move_says_the_file_is_there_and_not_to_re_export() throws Exception {
+        long p = approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        breakFlagUpdate();
+        try {
+            assertThatThrownBy(() -> export.export(prof.getId(), "boss")).isInstanceOfSatisfying(ExportException.class, e -> {
+                assertThat(e.status()).isEqualTo(500);
+                assertThat(e.code()).isEqualTo("PUBLISHED_FLAG_PENDING");
+                assertThat(e.getMessage()).contains("IS in the outbound folder").contains("Do not re-export").doesNotContain("put in the outbound folder");
+            });
+        } finally {
+            fixFlagUpdate();
+        }
+        assertThat(statusOf(p)).isEqualTo("EXPORTED");
+        assertThat(names()).hasSize(1).allMatch(n -> n.endsWith(".csv"));
+        assertThat(jdbc.queryForObject("SELECT published FROM export_batch", Boolean.class)).isFalse();
+        assertThat(export.reconcile(Duration.ZERO)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT published FROM export_batch", Boolean.class)).isTrue();
+        assertThat(names()).hasSize(1);
+    }
+
+    @Test
+    void regeneration_without_force_is_refused_with_409_and_writes_nothing() throws Exception {
+        long p = approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        long batch = failPublish(p, prof);
+        deleteTree(out.resolve(column(batch, "file_name")));
+        Files.delete(out.resolve(column(batch, "temp_file_name")));
+        assertThatThrownBy(() -> export.reExport(null, batch, "rev")).isInstanceOfSatisfying(ExportException.class, e -> {
+            assertThat(e.status()).isEqualTo(409);
+            assertThat(e.getMessage()).contains("may already have been delivered");
+        });
+        assertThat(names()).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT published FROM export_batch WHERE id = ?", Boolean.class, batch)).isFalse();
+    }
+
+    @Test
+    void regeneration_is_refused_for_another_file_format_or_another_profile() throws Exception {
+        long p = approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        OutputProfile other = csvProfile("PAYER", "P");
+        long batch = failPublish(p, prof);
+        deleteTree(out.resolve(column(batch, "file_name")));
+        Files.delete(out.resolve(column(batch, "temp_file_name")));
+        assertThatThrownBy(() -> export.reExport(other.getId(), batch, true, "rev")).isInstanceOfSatisfying(ExportException.class,
+                e -> assertThat(e.status()).isEqualTo(409));
+        jdbc.update("UPDATE output_profile SET format = 'XLSX' WHERE id = ?", prof.getId());
+        assertThatThrownBy(() -> export.reExport(null, batch, true, "rev")).isInstanceOfSatisfying(ExportException.class, e -> {
+            assertThat(e.status()).isEqualTo(409);
+            assertThat(e.getMessage()).contains("format");
+        });
+        assertThat(names()).isEmpty();
+    }
+
+    @Test
+    void two_concurrent_recoveries_leave_one_file_and_no_temp() throws Exception {
+        long p = approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        long batch = failPublish(p, prof);
+        deleteTree(out.resolve(column(batch, "file_name")));
+        Files.delete(out.resolve(column(batch, "temp_file_name")));
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var go = new java.util.concurrent.CountDownLatch(1);
+        List<java.util.concurrent.Future<ExportResult>> fs = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            fs.add(pool.submit(() -> {
+                go.await();
+                return export.reExport(null, batch, true, "rev");
+            }));
+        }
+        go.countDown();
+        for (var f : fs) assertThat(f.get(60, java.util.concurrent.TimeUnit.SECONDS).batchId()).isEqualTo(batch);
+        pool.shutdown();
+        assertThat(names()).containsExactly(column(batch, "file_name"));
+        assertThat(jdbc.queryForObject("SELECT published FROM export_batch WHERE id = ?", Boolean.class, batch)).isTrue();
+        assertThat(count("SELECT count(*) FROM export_batch")).isEqualTo(1);
+    }
+
+    @Test
+    void an_audit_failure_does_not_turn_a_published_recovery_into_an_error() throws Exception {
+        long p = approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        long batch = failPublish(p, prof);
+        deleteTree(out.resolve(column(batch, "file_name")));
+        jdbc.execute("CREATE OR REPLACE FUNCTION fail_audit() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'injected audit failure'; END $$ LANGUAGE plpgsql");
+        jdbc.execute("CREATE TRIGGER fail_audit BEFORE INSERT ON audit_log FOR EACH ROW WHEN (NEW.action = 'EXPORT') EXECUTE FUNCTION fail_audit()");
+        try {
+            assertThat(export.reExport(null, batch, "rev").batchId()).isEqualTo(batch);
+        } finally {
+            jdbc.execute("DROP TRIGGER fail_audit ON audit_log");
+        }
+        assertThat(jdbc.queryForObject("SELECT published FROM export_batch WHERE id = ?", Boolean.class, batch)).isTrue();
+        assertThat(names()).containsExactly(column(batch, "file_name"));
+    }
+
+    @Test
+    void the_recovery_audit_detail_has_row_and_payment_counts() throws Exception {
+        long p = approved(DAY, "A", "3.00", "1.00", "2.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        long batch = failPublish(p, prof);
+        deleteTree(out.resolve(column(batch, "file_name")));
+        export.reExport(null, batch, "rev");
+        String detail = jdbc.queryForObject("SELECT detail FROM audit_log WHERE action = 'EXPORT' AND entity_id = ? AND detail LIKE '%recovered%'", String.class, String.valueOf(batch));
+        assertThat(detail).contains("\"rows\":2").contains("\"payments\":1");
     }
 }
