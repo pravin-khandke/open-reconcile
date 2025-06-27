@@ -389,6 +389,7 @@ public class ExportService {
                 Files.deleteIfExists(tmp);
                 return;
             }
+            if (!Files.exists(tmp)) return; // the concurrent publisher removed its temp name meanwhile
             throw new IOException("the final file already exists and is never overwritten");
         } catch (NoSuchFileException e) {
             if (Files.exists(target)) return;
