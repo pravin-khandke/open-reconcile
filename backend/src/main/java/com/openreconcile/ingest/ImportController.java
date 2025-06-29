@@ -81,6 +81,12 @@ public class ImportController {
                 p.getTotalElements(), p.getTotalPages());
     }
 
+    /** A page or size that is not a number is the caller's mistake, not a server error. */
+    @org.springframework.web.bind.annotation.ExceptionHandler(org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class)
+    ResponseEntity<?> badParameter(org.springframework.web.method.annotation.MethodArgumentTypeMismatchException e) {
+        return error(HttpStatus.BAD_REQUEST, "the parameter " + e.getName() + " has the wrong type");
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<?> get(@PathVariable("id") long id) {
         return files.findById(id).<ResponseEntity<?>>map(f -> ResponseEntity.ok(ImportFileDto.of(f)))

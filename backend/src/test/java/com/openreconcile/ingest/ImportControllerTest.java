@@ -102,6 +102,14 @@ class ImportControllerTest extends IngestTestBase {
     }
 
     @Test
+    void a_page_or_size_that_is_not_a_number_is_400() throws Exception {
+        mvc.perform(get("/api/imports?page=abc").session(admin)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").isString());
+        mvc.perform(get("/api/imports?size=1.5").session(admin)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/imports?size=5").session(admin)).andExpect(status().isOk());
+    }
+
+    @Test
     void missing_x_requested_with_header_is_403() throws Exception {
         mvc.perform(upload("sample.ach", ImportServiceTest.sample("sample.ach"), admin, false))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.error").isString());
