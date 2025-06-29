@@ -42,15 +42,23 @@ describe('Profiles', () => {
     const stubUrl = () => {
       const create = vi.fn(() => 'blob:fake');
       const revoke = vi.fn();
-      vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke }));
+      urlOriginals = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+      URL.createObjectURL = create;
+      URL.revokeObjectURL = revoke;
       const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
         clicked.push({ href: this.href, download: this.download });
       });
       return { create, revoke, click };
     };
     const clicked: { href: string; download: string }[] = [];
+    let urlOriginals: { create: typeof URL.createObjectURL; revoke: typeof URL.revokeObjectURL } | undefined;
 
     afterEach(() => {
+      if (urlOriginals) {
+        URL.createObjectURL = urlOriginals.create;
+        URL.revokeObjectURL = urlOriginals.revoke;
+        urlOriginals = undefined;
+      }
       clicked.length = 0;
       vi.restoreAllMocks();
     });
@@ -66,7 +74,7 @@ describe('Profiles', () => {
       expect(clicked[0].download).toBe('evil_name.output-profile.json');
       expect(clicked[0].href).toBe('blob:fake');
       expect(create).toHaveBeenCalledTimes(1);
-      expect(revoke).toHaveBeenCalledWith('blob:fake');
+      await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:fake'), { timeout: 3000 });
       expect(mock.calls.find((c) => c.path.endsWith('/export'))?.method).toBe('GET');
     });
 

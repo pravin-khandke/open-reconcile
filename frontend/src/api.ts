@@ -104,7 +104,7 @@ async function download(path: string, fallbackName: string): Promise<{ blob: Blo
   return { blob: await res.blob(), fileName: safeFileName(res.headers.get('Content-Disposition'), fallbackName) };
 }
 
-/** Saves a downloaded file through a temporary object URL, which is revoked straight after. */
+/** Saves a downloaded file through a temporary object URL, which is revoked a moment later (some browsers start the download after the click returns). */
 export function saveBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   try {
@@ -115,7 +115,7 @@ export function saveBlob(blob: Blob, fileName: string): void {
     a.click();
     a.remove();
   } finally {
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }
 
