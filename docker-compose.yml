@@ -34,8 +34,9 @@ services:
       DB_USER: openreconcile
       DB_PASSWORD: openreconcile
       # The first admin is created at startup when no users exist. Both values are required for that. The
-      # password policy (at least 12 characters, no common passwords) is NOT checked at this step, so choose
-      # a long unique password yourself. Never use a default. Remove the values after the first start.
+      # password must pass the password policy (at least 12 characters, at most 72 bytes, not the username, not
+      # a common password), otherwise the backend refuses to start and logs which rule failed. Never use a
+      # default. Remove the values after the first start.
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       # The web server in front of the backend sets X-Forwarded-* headers. Keep "framework" so the backend uses them.
