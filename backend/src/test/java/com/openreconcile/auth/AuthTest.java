@@ -41,7 +41,7 @@ class AuthTest extends AbstractPostgresTest {
 
     @Test
     void bootstrap_creates_admin_from_env_when_empty() {
-        new BootstrapAdmin(users, "root", "s3cret-pass").run(null);
+        new BootstrapAdmin(users, "root", "s3cret-pass-long").run(null);
         User u = repo.findByUsername("root").orElseThrow();
         assertThat(u.getRole()).isEqualTo(Role.ADMIN);
         assertThat(u.isEnabled()).isTrue();
@@ -50,7 +50,7 @@ class AuthTest extends AbstractPostgresTest {
     @Test
     void bootstrap_does_nothing_when_users_exist() {
         users.create("alice", "pw-alice", Role.REVIEWER);
-        new BootstrapAdmin(users, "root", "s3cret-pass").run(null);
+        new BootstrapAdmin(users, "root", "s3cret-pass-long").run(null);
         assertThat(repo.count()).isEqualTo(1);
         assertThat(repo.findByUsername("root")).isEmpty();
     }

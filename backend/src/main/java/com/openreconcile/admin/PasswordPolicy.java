@@ -5,8 +5,8 @@ import java.util.Locale;
 import java.util.Set;
 
 /** Password rules for accounts made or reset through the admin API. */
-final class PasswordPolicy {
-    static final int MIN_LENGTH = 12;
+public final class PasswordPolicy {
+    public static final int MIN_LENGTH = 12;
     /** BCrypt only uses the first 72 bytes: a longer password would silently be cut, so it is refused. */
     static final int MAX_BYTES = 72;
 
@@ -19,7 +19,7 @@ final class PasswordPolicy {
     private PasswordPolicy() {}
 
     /** A message for the first broken rule, or null when the password is acceptable. */
-    static String check(String password, String username) {
+    public static String check(String password, String username) {
         if (password == null || password.strip().isEmpty()) return "password must not be blank";
         if (password.codePointCount(0, password.length()) < MIN_LENGTH) return "password must have at least " + MIN_LENGTH + " characters";
         if (password.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) return "password must be at most " + MAX_BYTES + " bytes (UTF-8)";
