@@ -11,7 +11,6 @@ import com.openreconcile.admin.SettingsService;
 import com.openreconcile.auth.Role;
 import com.openreconcile.auth.UserService;
 import com.openreconcile.ingest.InboundFolderWatcher;
-import com.openreconcile.matching.MatchRunSummary;
 import com.openreconcile.matching.MatchingJob;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -19,11 +18,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -77,7 +78,8 @@ class EndToEndTest extends AbstractPostgresTest {
         settings.apply(Map.of(SettingKey.INBOUND_PATH.name(), SettingKey.INBOUND_PATH.defaultValue(),
                 SettingKey.OUTBOUND_PATH.name(), SettingKey.OUTBOUND_PATH.defaultValue(),
                 SettingKey.DEFAULT_CURRENCY.name(), SettingKey.DEFAULT_CURRENCY.defaultValue(),
-                SettingKey.ENABLED_CURRENCIES.name(), SettingKey.ENABLED_CURRENCIES.defaultValue()), "test");
+                SettingKey.ENABLED_CURRENCIES.name(), SettingKey.ENABLED_CURRENCIES.defaultValue(),
+                SettingKey.AMOUNT_TOLERANCE.name(), SettingKey.AMOUNT_TOLERANCE.defaultValue()), "test");
     }
 
     private void clean() {
@@ -228,15 +230,10 @@ class EndToEndTest extends AbstractPostgresTest {
         watcher.cycle();
     }
 
-    /** Runs the matching job, waiting if the import triggered run holds the lock. */
-    private void runMatching() throws InterruptedException {
-        long stop = System.currentTimeMillis() + 60_000;
-        while (System.currentTimeMillis() < stop) {
-            MatchRunSummary s = matching.run();
-            if (!s.refused()) return;
-            Thread.sleep(100);
-        }
-        throw new AssertionError("matching did not run within 60 seconds");
+    /** Runs the matching job. A refused run means the import triggered run holds the lock, so it is tried again. */
+    private void runMatching() {
+        Awaitility.await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofMillis(50))
+                .until(() -> !matching.run().refused());
     }
 
     private MockHttpSession login(String user) throws Exception {
