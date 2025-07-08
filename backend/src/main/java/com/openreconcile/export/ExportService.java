@@ -506,11 +506,10 @@ public class ExportService {
             if (tempName != null) referenced.add(tempName);
             try {
                 boolean tmpThere = tempName != null && Files.exists(dir.resolve(tempName));
-                if (tmpThere && Files.exists(dir.resolve(finalName))) {
-                    log.warn("batch {} has a temp file and a final file: the final file is never overwritten", id);
-                    continue;
-                }
                 if (tmpThere) {
+                    // linkThenRemove decides: the same file under both names (a crash after the link) only loses its temp
+                    // name, a different file at the final name is refused and nothing is overwritten
+
                     linkThenRemove(dir.resolve(tempName), dir.resolve(finalName));
                     syncDirectory(dir);
                 } else if (!Files.exists(dir.resolve(finalName))) {

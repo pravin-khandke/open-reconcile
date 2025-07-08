@@ -101,6 +101,37 @@ class ExportPublishTest extends ExportTestBase {
         assertThat(export.export(prof.getId(), "boss").isEmpty()).isTrue();
     }
 
+    @Test
+    void a_crash_between_the_link_and_the_temp_delete_is_repaired_by_the_reconciler() throws Exception {
+        long p = approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        long batch = failPublish(p, prof);
+        String tmp = jdbc.queryForObject("SELECT temp_file_name FROM export_batch WHERE id = ?", String.class, batch);
+        String finalName = jdbc.queryForObject("SELECT file_name FROM export_batch WHERE id = ?", String.class, batch);
+        deleteTree(out.resolve(finalName));
+        Files.createLink(out.resolve(finalName), out.resolve(tmp));
+        assertThat(names()).containsExactlyInAnyOrder(tmp, finalName);
+        assertThat(export.reconcile(Duration.ZERO)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT published FROM export_batch WHERE id = ?", Boolean.class, batch)).isTrue();
+        assertThat(names()).containsExactly(finalName);
+        assertThat(read(out.resolve(finalName), "UTF-8")).isEqualTo("P\r\nA\r\n");
+    }
+
+    @Test
+    void a_different_file_at_the_final_name_is_still_refused_and_both_files_stay() throws Exception {
+        long p = approved("A", "1.00");
+        OutputProfile prof = csvProfile("PAYER", "P");
+        long batch = failPublish(p, prof);
+        String tmp = jdbc.queryForObject("SELECT temp_file_name FROM export_batch WHERE id = ?", String.class, batch);
+        String finalName = jdbc.queryForObject("SELECT file_name FROM export_batch WHERE id = ?", String.class, batch);
+        deleteTree(out.resolve(finalName));
+        Files.writeString(out.resolve(finalName), "someone else's file");
+        assertThat(export.reconcile(Duration.ZERO)).isZero();
+        assertThat(jdbc.queryForObject("SELECT published FROM export_batch WHERE id = ?", Boolean.class, batch)).isFalse();
+        assertThat(names()).containsExactlyInAnyOrder(tmp, finalName);
+        assertThat(read(out.resolve(finalName), "UTF-8")).isEqualTo("someone else's file");
+    }
+
     private static void deleteTree(Path p) throws Exception {
         try (var s = Files.walk(p)) {
             for (Path x : s.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(x);
