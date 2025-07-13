@@ -23,6 +23,13 @@ public class User {
     @Column(nullable = false)
     private boolean enabled = true;
 
+    @Column(name = "display_name")
+    private String displayName;
+
+    /** Bumped when the role changes, the user is disabled or the password is reset: older sessions are refused. */
+    @Column(name = "session_version", nullable = false)
+    private int sessionVersion;
+
     @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private OffsetDateTime createdAt;
 
@@ -42,5 +49,9 @@ public class User {
     public void setRole(Role role) { this.role = role; }
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public String getDisplayName() { return displayName; }
+    public void setDisplayName(String displayName) { this.displayName = displayName; }
+    public int getSessionVersion() { return sessionVersion; }
+    public void endSessions() { this.sessionVersion++; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
 }

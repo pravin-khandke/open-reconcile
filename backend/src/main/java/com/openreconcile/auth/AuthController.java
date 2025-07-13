@@ -22,7 +22,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class AuthController {
 
-    public record LoginRequest(String username, String password) {}
+    public record LoginRequest(String username, String password) {
+        /** Never prints the password, so a logged request object cannot leak it. */
+        @Override
+        public String toString() {
+            return "LoginRequest[username=" + username + ", password=***]";
+        }
+    }
 
     private final AuthenticationManager authenticationManager;
     private final SecurityContextRepository contextRepository = new HttpSessionSecurityContextRepository();

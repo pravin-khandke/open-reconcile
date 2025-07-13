@@ -20,7 +20,12 @@ public class UserService implements UserDetailsService {
 
     @Transactional
     public User create(String username, String password, Role role) {
-        return repo.save(new User(username, encoder.encode(password), role));
+        return repo.save(new User(normalize(username), encoder.encode(password), role));
+    }
+
+    /** Usernames are trimmed and lowercased everywhere (stored, created, looked up). */
+    public static String normalize(String username) {
+        return username == null ? null : username.strip().toLowerCase(java.util.Locale.ROOT);
     }
 
     public long count() {
@@ -30,12 +35,10 @@ public class UserService implements UserDetailsService {
     @Override
     @Transactional(readOnly = true)
     public UserDetails loadUserByUsername(String username) {
-        User u = repo.findByUsername(username)
+        User u = repo.findByUsernameIgnoreCase(normalize(username))
                 .orElseThrow(() -> new UsernameNotFoundException("unknown user"));
-        return org.springframework.security.core.userdetails.User.withUsername(u.getUsername())
-                .password(u.getPasswordHash())
-                .roles(u.getRole().name())
-                .disabled(!u.isEnabled())
-                .build();
+        return new AppPrincipal(u.getUsername(), u.getPasswordHash(), u.isEnabled(),
+                org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_" + u.getRole().name()),
+                u.getId(), u.getRole(), u.getSessionVersion());
     }
 }
