@@ -20,7 +20,7 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 /** JSON errors for the admin APIs. No stack trace, SQL text, server path or request body ever reaches the client or the log. */
-@RestControllerAdvice(assignableTypes = {UserAdminController.class})
+@RestControllerAdvice(assignableTypes = {UserAdminController.class, PluginAdminController.class})
 class AdminErrorAdvice {
     private static final Logger log = LoggerFactory.getLogger(AdminErrorAdvice.class);
 
