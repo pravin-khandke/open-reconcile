@@ -42,6 +42,9 @@ public class InputProfile {
     @Column(name = "column_map", nullable = false, columnDefinition = "jsonb")
     private Map<CanonicalField, String> columnMap = new LinkedHashMap<>();
 
+    @Version
+    private Long version;
+
     protected InputProfile() {}
 
     public InputProfile(String name, ProfileKind kind, ProfileFormat format, String delimiter,
@@ -63,4 +66,12 @@ public class InputProfile {
     public boolean isHasHeader() { return hasHeader; }
     public String getDateFormat() { return dateFormat; }
     public Map<CanonicalField, String> getColumnMap() { return columnMap; }
+    public Long getVersion() { return version; }
+    public void setName(String name) { this.name = name; }
+    public void setKind(ProfileKind kind) { this.kind = kind; }
+    public void setFormat(ProfileFormat format) { this.format = format; }
+    public void setDelimiter(String delimiter) { this.delimiter = delimiter; }
+    public void setHasHeader(boolean hasHeader) { this.hasHeader = hasHeader; }
+    public void setDateFormat(String dateFormat) { this.dateFormat = dateFormat; }
+    public void setColumnMap(Map<CanonicalField, String> columnMap) { this.columnMap = new LinkedHashMap<>(columnMap); }
 }
