@@ -1,5 +1,6 @@
 package com.openreconcile.admin;
 
+import com.openreconcile.profile.ProfileController;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -20,7 +21,7 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 /** JSON errors for the admin APIs. No stack trace, SQL text, server path or request body ever reaches the client or the log. */
-@RestControllerAdvice(assignableTypes = {UserAdminController.class, PluginAdminController.class})
+@RestControllerAdvice(assignableTypes = {UserAdminController.class, PluginAdminController.class, ProfileController.class})
 class AdminErrorAdvice {
     private static final Logger log = LoggerFactory.getLogger(AdminErrorAdvice.class);
 
