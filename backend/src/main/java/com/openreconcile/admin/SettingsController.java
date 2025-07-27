@@ -1,5 +1,6 @@
 package com.openreconcile.admin;
 
+import com.openreconcile.ingest.RequireAjaxHeader;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.http.MediaType;
@@ -22,6 +23,7 @@ public class SettingsController {
     }
 
     @PutMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+    @RequireAjaxHeader(multipart = false)
     public ResponseEntity<?> put(@RequestBody Map<String, Object> body, Authentication auth) {
         Map<String, String> changes = new LinkedHashMap<>();
         Map<String, String> errors = new LinkedHashMap<>();

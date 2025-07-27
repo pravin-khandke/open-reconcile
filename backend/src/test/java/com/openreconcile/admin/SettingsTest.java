@@ -55,7 +55,7 @@ class SettingsTest extends AbstractPostgresTest {
 
     private org.springframework.test.web.servlet.ResultActions putJson(MockHttpSession s, String body)
             throws Exception {
-        return mvc.perform(put("/api/admin/settings").session(s)
+        return mvc.perform(put("/api/admin/settings").session(s).header("X-Requested-With", "XMLHttpRequest")
                 .contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
@@ -230,7 +230,7 @@ class SettingsTest extends AbstractPostgresTest {
     @Test
     void non_json_content_type_gets_415() throws Exception {
         MockHttpSession admin = login("boss", Role.ADMIN);
-        mvc.perform(put("/api/admin/settings").session(admin)
+        mvc.perform(put("/api/admin/settings").session(admin).header("X-Requested-With", "XMLHttpRequest")
                         .contentType(MediaType.TEXT_PLAIN).content("{\"DATE_WINDOW_DAYS\":\"45\"}"))
                 .andExpect(status().isUnsupportedMediaType());
         assertThat(audit.count()).isZero();
