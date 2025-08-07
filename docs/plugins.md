@@ -39,9 +39,11 @@ What the application does:
 6. Check the log. Each jar is reported as loaded or failed, with the reason for a failure. A plugin
    that fails to load never stops the application.
 
-An admin plugin list (name, version, supported file types, enabled switch, load errors) and a reload
-button are planned for a later release. The registry in the backend already supports them, but there
-is no screen or endpoint for them yet. Until then plugins are always enabled.
+Admins see the plugins with `GET /api/admin/plugins` (id, name, version, source BUILTIN or JAR, file types, enabled, load
+error) and switch one with `PUT /api/admin/plugins/{id}/enabled` and the body `{"enabled":false}`. This takes effect at once,
+without a restart, and is written to the audit log. A jar that failed to load is listed as `jar:<file name>` with its error and
+cannot be switched. At least one parser always stays enabled. There is no upload endpoint: jars are copied into the plugin
+folder by hand and read at startup.
 
 ## pom.xml
 
