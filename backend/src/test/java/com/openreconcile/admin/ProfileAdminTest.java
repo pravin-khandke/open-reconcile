@@ -154,7 +154,7 @@ class ProfileAdminTest extends AdminTestBase {
         jdbc.update("INSERT INTO import_file(name, original_name, sha256, kind, status, input_profile_id) VALUES ('f.csv', 'f.csv', 'abc', 'BANK_STATEMENT', 'DONE', ?)", id);
         MvcResult r = call(DELETE, "/api/admin/input-profiles/" + id, admin, null);
         assertThat(r.getResponse().getStatus()).isEqualTo(409);
-        jdbc.update("DELETE FROM import_file");
+        jdbc.update("DELETE FROM import_file WHERE sha256 = 'abc'");
         long id2 = body(postInput(input("Folder"))).get("id").asLong();
         Files.createDirectory(inbound.resolve("FOLDER"));
         assertThat(call(DELETE, "/api/admin/input-profiles/" + id2, admin, null).getResponse().getStatus()).isEqualTo(409);

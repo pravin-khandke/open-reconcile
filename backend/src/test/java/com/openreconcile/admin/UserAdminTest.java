@@ -181,7 +181,7 @@ class UserAdminTest extends AdminTestBase {
         long id2 = body(create(admin, "hist2", "correct horse battery", "REVIEWER")).get("id").asLong();
         jdbc.update("INSERT INTO payment(source, amount, currency, date, status, return_entry, approved_by) VALUES ('STATEMENT', 1, 'INR', now(), 'APPROVED', false, 'hist2')");
         assertThat(call(DELETE, "/api/admin/users/" + id2, admin, null).getResponse().getStatus()).isEqualTo(409);
-        jdbc.update("DELETE FROM payment");
+        jdbc.update("DELETE FROM payment WHERE approved_by = 'hist2'");
     }
 
     @Test
