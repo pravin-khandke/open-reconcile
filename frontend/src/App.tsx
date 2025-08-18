@@ -1,0 +1,21 @@
+import { Route, Routes } from 'react-router-dom';
+import { AuthProvider } from './auth';
+import { Layout } from './components/Layout';
+import { Login } from './pages/Login';
+import { ReviewDetail } from './pages/ReviewDetail';
+import { ReviewQueue } from './pages/ReviewQueue';
+
+export function App() {
+  return (
+    <AuthProvider>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route element={<Layout />}>
+          <Route path="/" element={<ReviewQueue />} />
+          <Route path="/payments/:id" element={<ReviewDetail />} />
+        </Route>
+        <Route path="*" element={<Login />} />
+      </Routes>
+    </AuthProvider>
+  );
+}
