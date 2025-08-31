@@ -115,8 +115,7 @@ describe('ReviewDetail', () => {
     await userEvent.clear(payer);
     await userEvent.type(payer, 'Acme Limited');
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/changed by someone else/i);
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/changed by someone else/i));
     await waitFor(() => expect(screen.getByLabelText(/^Payer/)).toHaveValue('Acme Ltd'));
     const put = mock.mutating()[0];
     expect(put.body).toEqual({ version: 3, payer: 'Acme Limited' });
