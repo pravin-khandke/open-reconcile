@@ -1,12 +1,14 @@
 import { Link, Navigate, NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth';
 
-const COMMON = [
+interface Item { to: string; label: string; end?: boolean }
+
+const COMMON: Item[] = [
   { to: '/', label: 'Review', end: true },
   { to: '/imports', label: 'Imports' },
   { to: '/export', label: 'Export' },
 ];
-const ADMIN = [
+const ADMIN: Item[] = [
   { to: '/admin/settings', label: 'Settings' },
   { to: '/admin/users', label: 'Users' },
   { to: '/admin/profiles', label: 'Profiles' },
