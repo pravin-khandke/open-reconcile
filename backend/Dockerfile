@@ -1,5 +1,5 @@
 # Build context is the repository root: docker build -f backend/Dockerfile .
-FROM maven:3.9.9-eclipse-temurin-21 AS build
+FROM maven:3.9.11-eclipse-temurin-25 AS build
 WORKDIR /src
 COPY pom.xml .
 COPY plugin-api/pom.xml plugin-api/pom.xml
@@ -9,7 +9,7 @@ COPY plugin-api/src plugin-api/src
 COPY backend/src backend/src
 RUN mvn -q -B -pl backend -am -DskipTests package
 
-FROM eclipse-temurin:21.0.8_9-jre
+FROM eclipse-temurin:25_36-jre
 WORKDIR /app
 # OCR for check images: the Tesseract engine and the English language data. Add more languages with
 # tesseract-ocr-<code> packages (see the README). tess4j loads libtesseract through JNA by its plain name,
