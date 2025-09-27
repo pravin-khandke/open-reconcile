@@ -1,6 +1,7 @@
 import { Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './auth';
 import { Layout } from './components/Layout';
+import { RequireAdmin } from './components/RequireAdmin';
 import { Login } from './pages/Login';
 import { ReviewDetail } from './pages/ReviewDetail';
 import { ReviewQueue } from './pages/ReviewQueue';
@@ -13,6 +14,8 @@ export function App() {
         <Route element={<Layout />}>
           <Route path="/" element={<ReviewQueue />} />
           <Route path="/payments/:id" element={<ReviewDetail />} />
+          <Route path="/admin" element={<RequireAdmin />} />
+          <Route path="/admin/*" element={<RequireAdmin />} />
         </Route>
         <Route path="*" element={<Login />} />
       </Routes>

@@ -9,6 +9,8 @@ export interface Call {
   path: string;
   headers: Record<string, string>;
   body: unknown;
+  /** Set when the request body was multipart. */
+  form?: FormData;
 }
 
 export interface Reply {
@@ -36,6 +38,7 @@ export function mockFetch(handler: Handler): Mock {
       path: String(input),
       headers,
       body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      form: init?.body instanceof FormData ? init.body : undefined,
     };
     calls.push(call);
     if (call.method === 'GET' && call.path === '/api/me') {
@@ -55,6 +58,14 @@ function toResponse(r: Reply): Response {
   const status = r.status ?? 200;
   const body = r.json === undefined ? null : JSON.stringify(r.json);
   return new Response(body, { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+/** Answers /api/me with an admin. Use as the fall-through of a handler. */
+export const ADMIN = { username: 'ada', role: 'ADMIN' };
+
+/** mockFetch for a signed in admin. */
+export function adminFetch(handler: Handler): Mock {
+  return mockFetch((c) => (c.path === '/api/me' ? { json: ADMIN } : handler(c)));
 }
 
 export function renderApp(path: string) {
