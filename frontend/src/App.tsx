@@ -2,6 +2,7 @@ import { Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './auth';
 import { Layout } from './components/Layout';
 import { RequireAdmin } from './components/RequireAdmin';
+import { Profiles } from './pages/admin/Profiles';
 import { Settings } from './pages/admin/Settings';
 import { Plugins } from './pages/admin/Plugins';
 import { Users } from './pages/admin/Users';
@@ -23,6 +24,7 @@ export function App() {
           <Route path="/payments/:id" element={<ReviewDetail />} />
           <Route path="/admin" element={<RequireAdmin />}>
             <Route path="settings" element={<Settings />} />
+            <Route path="profiles" element={<Profiles />} />
             <Route path="plugins" element={<Plugins />} />
             <Route path="users" element={<Users />} />
             <Route path="*" element={<p className="notice">Page not found.</p>} />
