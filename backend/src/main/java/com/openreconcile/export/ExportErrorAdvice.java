@@ -26,6 +26,11 @@ class ExportErrorAdvice {
         return body(400, "INVALID", "the request body is missing or not valid JSON");
     }
 
+    @ExceptionHandler(org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class)
+    ResponseEntity<Map<String, String>> badParameter(RuntimeException e) {
+        return body(400, "INVALID", "a query parameter has the wrong type");
+    }
+
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     ResponseEntity<Map<String, String>> mediaType(HttpMediaTypeNotSupportedException e) {
         return body(415, "UNSUPPORTED", "the request body must be application/json");
