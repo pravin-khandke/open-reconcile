@@ -45,8 +45,8 @@ th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid #d8d
 .mainnav { display: flex; gap: 0.8rem; }
 .mainnav a { padding: 0.2rem 0.4rem; border-bottom: 2px solid transparent; }
 .mainnav a.active { border-bottom-color: #f2a900; }
-.dialog-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; z-index: 10; }
-.dialog { background: #fff; padding: 1rem 1.5rem; max-width: 34rem; border: 2px solid #1f3a5f; }
+dialog.dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+.dialog { background: #fff; color: inherit; padding: 1rem 1.5rem; max-width: 34rem; border: 2px solid #1f3a5f; }
 button.danger { background: #a31515; color: #fff; border-color: #a31515; }
 .tabs { display: flex; gap: 0.4rem; margin: 0.6rem 0; }
 .tabs button[aria-selected="true"] { background: #1f3a5f; color: #fff; }
