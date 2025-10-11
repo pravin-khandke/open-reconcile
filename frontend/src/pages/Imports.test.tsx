@@ -47,9 +47,7 @@ describe('Imports', () => {
 
   it('upload_sends_multipart_with_the_header_and_the_selected_profile', async () => {
     const mock = adminFetch(listOf([], (c) => {
-      if (c.path === '/api/admin/input-profiles') {
-        return { json: [{ id: 5, version: 1, name: 'HDFC', kind: 'BANK_STATEMENT', format: 'CSV', delimiter: ',', hasHeader: true, dateFormat: 'dd/MM/yyyy', columnMap: {} }] };
-      }
+      if (c.path === '/api/imports/profiles') return { json: [{ id: 5, name: 'HDFC', format: 'CSV' }] };
       if (c.method === 'POST') return { status: 202, json: file({ id: 2, originalName: 'new.csv', status: 'QUEUED' }) };
       return undefined;
     }));
@@ -67,12 +65,31 @@ describe('Imports', () => {
     expect((post.form?.get('file') as File).name).toBe('new.csv');
   });
 
-  it('reviewers_do_not_load_the_admin_profile_list', async () => {
-    const mock = mockFetch(listOf([]));
+  it('reviewers_get_the_profile_dropdown_from_the_shared_endpoint_and_never_call_the_admin_api', async () => {
+    const mock = mockFetch(listOf([], (c) => (c.path === '/api/imports/profiles' ? { json: [{ id: 5, name: 'HDFC', format: 'CSV' }] } : undefined)));
     renderApp('/imports');
-    await screen.findByText(/no imports yet/i);
+    expect(await screen.findByRole('option', { name: 'HDFC' })).toBeInTheDocument();
     expect(mock.calls.some((c) => c.path.startsWith('/api/admin'))).toBe(false);
-    expect(screen.queryByLabelText(/input profile/i)).toBeNull();
+  });
+
+  it('a_failed_profile_load_is_a_visible_note_and_the_upload_still_works', async () => {
+    mockFetch(listOf([], (c) => (c.path === '/api/imports/profiles' ? { status: 500, json: { error: 'the request could not be processed' } } : undefined)));
+    renderApp('/imports');
+    expect(await screen.findByText(/could not load the input profiles/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('File')).toBeInTheDocument();
+  });
+
+  it('upload_adds_the_row_without_loading_the_list_a_second_time', async () => {
+    const mock = mockFetch(listOf([], (c) => {
+      if (c.path === '/api/imports/profiles') return { json: [] };
+      if (c.method === 'POST') return { status: 202, json: file({ id: 2, originalName: 'new.csv', status: 'DONE' }) };
+      return undefined;
+    }));
+    renderApp('/imports');
+    await userEvent.upload(await screen.findByLabelText('File'), new File(['x'], 'new.csv'));
+    await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+    expect(await screen.findByRole('row', { name: /new\.csv/ })).toBeInTheDocument();
+    expect(mock.calls.filter((c) => c.path.startsWith('/api/imports?') && c.method === 'GET')).toHaveLength(1);
   });
 
   it('upload_error_message_is_surfaced', async () => {
