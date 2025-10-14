@@ -30,11 +30,63 @@ const openOutput = async () => {
 };
 
 describe('Profiles', () => {
-  it('lists_input_profiles_by_default_with_an_export_link', async () => {
+  it('lists_input_profiles_by_default_with_an_export_button_not_a_navigation_link', async () => {
     serve();
     renderApp('/admin/profiles');
     expect(await screen.findByRole('cell', { name: 'HDFC' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /export json/i })).toHaveAttribute('href', '/api/admin/input-profiles/5/export');
+    expect(screen.getByRole('button', { name: /export json of hdfc/i })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /export json/i })).toBeNull();
+  });
+
+  describe('download', () => {
+    const stubUrl = () => {
+      const create = vi.fn(() => 'blob:fake');
+      const revoke = vi.fn();
+      vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke }));
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push({ href: this.href, download: this.download });
+      });
+      return { create, revoke, click };
+    };
+    const clicked: { href: string; download: string }[] = [];
+
+    afterEach(() => {
+      clicked.length = 0;
+      vi.restoreAllMocks();
+    });
+
+    it('fetches_the_file_and_saves_it_under_the_sanitized_server_file_name_then_revokes_the_url', async () => {
+      const { create, revoke } = stubUrl();
+      const mock = serve((c) => (c.path === '/api/admin/output-profiles/4/export'
+        ? { text: '{"schemaVersion":1}', headers: { 'Content-Disposition': "attachment; filename*=UTF-8''..%2F..%2Fevil%20name.output-profile.json" } }
+        : undefined));
+      await openOutput();
+      await userEvent.click(screen.getByRole('button', { name: 'Export JSON of ERP CSV' }));
+      await waitFor(() => expect(clicked).toHaveLength(1));
+      expect(clicked[0].download).toBe('evil_name.output-profile.json');
+      expect(clicked[0].href).toBe('blob:fake');
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(revoke).toHaveBeenCalledWith('blob:fake');
+      expect(mock.calls.find((c) => c.path.endsWith('/export'))?.method).toBe('GET');
+    });
+
+    it('shows_a_403_instead_of_navigating', async () => {
+      const { create } = stubUrl();
+      serve((c) => (c.path === '/api/admin/output-profiles/4/export' ? { status: 403, json: { error: 'forbidden' } } : undefined));
+      await openOutput();
+      await userEvent.click(screen.getByRole('button', { name: 'Export JSON of ERP CSV' }));
+      expect(await screen.findByText('forbidden')).toBeInTheDocument();
+      expect(create).not.toHaveBeenCalled();
+      expect(clicked).toHaveLength(0);
+    });
+
+    it('a_401_returns_the_app_to_login', async () => {
+      stubUrl();
+      serve((c) => (c.path === '/api/admin/output-profiles/4/export' ? { status: 401, json: { error: 'unauthorized' } } : undefined));
+      await openOutput();
+      await userEvent.click(screen.getByRole('button', { name: 'Export JSON of ERP CSV' }));
+      expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    });
   });
 
   it('output_column_reorder_sends_the_new_order_with_the_version', async () => {
