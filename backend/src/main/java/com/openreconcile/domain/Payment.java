@@ -34,6 +34,10 @@ public class Payment {
     @Column(name = "cheque_no")
     private String chequeNo;
 
+    /** OCR only: the MICR line read from the check, kept for customer mapping and matching. */
+    @Column(length = 100)
+    private String micr;
+
     @Column(columnDefinition = "text")
     private String narration;
 
@@ -86,6 +90,8 @@ public class Payment {
     public void setUtr(String utr) { this.utr = utr; }
     public String getChequeNo() { return chequeNo; }
     public void setChequeNo(String chequeNo) { this.chequeNo = chequeNo; }
+    public String getMicr() { return micr; }
+    public void setMicr(String micr) { this.micr = micr; }
     public String getNarration() { return narration; }
     public void setNarration(String narration) { this.narration = narration; }
     public String getPayer() { return payer; }

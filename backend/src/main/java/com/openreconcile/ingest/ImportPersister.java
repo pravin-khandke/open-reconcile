@@ -259,12 +259,13 @@ public class ImportPersister {
                 seen.addAll(keys);
                 batch.add(new Object[] {source.name(), amount, currency, r.date(), ref, utr, cheque, narration, payer,
                         (proposable ? PaymentStatus.NEW : PaymentStatus.UNMATCHED).name(), returnEntry, proposable,
-                        run.importFileId, ocrJson(r.attributes()), sourcePage(r.attributes()), manualEntry});
+                        run.importFileId, ocrJson(r.attributes()), sourcePage(r.attributes()), manualEntry,
+                        micr(r.attributes())});
                 run.imported++;
             }
             jdbc.batchUpdate("INSERT INTO payment(source, amount, currency, date, reference, utr, cheque_no, narration, "
-                    + "payer, status, return_entry, proposable, import_file_id, ocr_confidence, source_page, needs_manual_entry) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)", batch);
+                    + "payer, status, return_entry, proposable, import_file_id, ocr_confidence, source_page, needs_manual_entry, micr) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)", batch);
         }
     }
 
@@ -309,6 +310,15 @@ public class ImportPersister {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    /** The MICR line an OCR plugin read, trimmed and bounded to the payment.micr column. */
+    private static String micr(Map<String, String> attrs) {
+        String v = attrs.get("ocr.micr");
+        if (v == null) return null;
+        String t = v.trim();
+        if (t.isEmpty()) return null;
+        return t.length() > 100 ? t.substring(0, 100) : t;
     }
 
     private static String describe(String key) {
