@@ -67,7 +67,8 @@ class ReviewDetails {
         return new PaymentDetail(p.id(), p.version(), p.source(), p.status(), direction, p.amount(), p.currency(), p.date(),
                 p.payer(), p.chequeNo(), p.utr(), p.reference(), p.narration(), p.proposable(), p.needsManualEntry(),
                 p.returnEntry(), p.sourcePage(), image, low, manual, ReviewData.confidenceMap(p.ocrConfidence()), proposal,
-                warnings(p, low, proposal), p.approvedBy(), p.approvedAt(), p.unmatchedByDecision(), p.unmatchedReason());
+                warnings(p, low, proposal), p.approvedBy(), p.approvedAt(), p.unmatchedByDecision(), p.unmatchedReason(),
+                p.micr());
     }
 
     private ProposalView proposal(ReviewData.PaymentRow p) {

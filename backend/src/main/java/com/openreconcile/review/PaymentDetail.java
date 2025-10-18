@@ -13,7 +13,7 @@ public record PaymentDetail(
         boolean proposable, boolean needsManualEntry, boolean returnEntry, Integer sourcePage, String imageUrl,
         List<String> lowConfidenceFields, List<String> manuallyCorrectedFields, Map<String, Double> confidence,
         ProposalView proposal, List<String> warnings, String approvedBy, Instant approvedAt,
-        boolean unmatchedByDecision, String unmatchedReason) {
+        boolean unmatchedByDecision, String unmatchedReason, String micr) {
 
     public record ProposalView(long id, String matchCase, BigDecimal difference, BigDecimal confidence, boolean warning,
                                boolean contested, boolean edited, boolean confirmed, List<String> evidence,

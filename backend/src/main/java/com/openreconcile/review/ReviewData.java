@@ -39,7 +39,7 @@ class ReviewData {
                       String utr, String chequeNo, String reference, String narration, String status,
                       boolean returnEntry, boolean proposable, boolean needsManualEntry, String ocrConfidence,
                       Integer sourcePage, long version, String approvedBy, Instant approvedAt,
-                      boolean unmatchedByDecision, String unmatchedReason) {}
+                      boolean unmatchedByDecision, String unmatchedReason, String micr) {}
 
     /** The payments of one proposal (or one payment alone), all locked, and the proposal they share. */
     record Group(long paymentId, Long proposalId, TreeMap<Long, PaymentRow> payments) {
@@ -56,7 +56,7 @@ class ReviewData {
 
     private static final String PAYMENT_COLUMNS = "id, source, amount, currency, date, payer, utr, cheque_no, reference,"
             + " narration, status, return_entry, proposable, needs_manual_entry, ocr_confidence::text, source_page,"
-            + " version, approved_by, approved_at, unmatched_by_decision, unmatched_reason";
+            + " version, approved_by, approved_at, unmatched_by_decision, unmatched_reason, micr";
 
     private final JdbcTemplate jdbc;
     private final AuditService audit;
@@ -74,7 +74,8 @@ class ReviewData {
                 rs.getString("reference"), rs.getString("narration"), rs.getString("status"), rs.getBoolean("return_entry"),
                 rs.getBoolean("proposable"), rs.getBoolean("needs_manual_entry"), rs.getString("ocr_confidence"),
                 rs.wasNull() ? null : page, rs.getLong("version"), rs.getString("approved_by"),
-                at == null ? null : at.toInstant(), rs.getBoolean("unmatched_by_decision"), rs.getString("unmatched_reason"));
+                at == null ? null : at.toInstant(), rs.getBoolean("unmatched_by_decision"), rs.getString("unmatched_reason"),
+                rs.getString("micr"));
     }
 
     PaymentRow read(long id) {
