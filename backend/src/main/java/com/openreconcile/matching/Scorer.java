@@ -31,8 +31,12 @@ import org.springframework.stereotype.Component;
  *       {@code c = max(name, amount)} and {@code lift = clamp((c - 0.5) / 0.5, 0, 1)} the score is
  *       {@code NARRATION_BASE + (1 - NARRATION_BASE) * lift}. It is {@value #NARRATION_BASE} with no
  *       corroboration and reaches 0.90 only when c is 0.8 or more.</li>
- *   <li>No key hit: {@code FUZZY_CAP * fuzzy}, never above {@value #FUZZY_CAP}. A candidate found only by the
- *       full text stage is capped at {@value #FULLTEXT_ONLY_CAP}.</li>
+ *   <li>No key hit but the payer alias or MICR is mapped to the invoice's customer: the mapping already proves
+ *       the customer, so the name is not required. With {@code fit = max(amount, 0.7 * nearKey)} the score is
+ *       {@code MAPPING_BASE + (1 - MAPPING_BASE) * fit}, at least {@value #MAPPING_BASE} and 1.0 when the
+ *       amount matches exactly.</li>
+ *   <li>No key hit or mapping: {@code FUZZY_CAP * fuzzy}, never above {@value #FUZZY_CAP}. A candidate found
+ *       only by the full text stage is capped at {@value #FULLTEXT_ONLY_CAP}.</li>
  * </ul>
  * Every key tier starts above {@code FUZZY_CAP}, so a key hit always beats a fuzzy only candidate.
  *
@@ -48,6 +52,7 @@ public class Scorer {
     static final double FUZZY_CAP = 0.70;
     static final double UTR_CHEQUE_BASE = 0.92;
     static final double NARRATION_BASE = 0.75;
+    static final double MAPPING_BASE = 0.80;
     static final double FULLTEXT_ONLY_CAP = 0.50;
     private static final BigDecimal ONE_PERCENT = new BigDecimal("0.01");
 
@@ -88,6 +93,9 @@ public class Scorer {
             score = NARRATION_BASE + (1.0 - NARRATION_BASE) * lift;
         } else if (base > 0) {
             score = base + (1.0 - base) * fuzzy;
+        } else if (reasons.contains(MatchReason.CUSTOMER_ALIAS) || reasons.contains(MatchReason.MICR_MAPPING)) {
+            double fit = Math.max(amount, 0.7 * nearKey);
+            score = MAPPING_BASE + (1.0 - MAPPING_BASE) * fit;
         } else {
             score = FUZZY_CAP * fuzzy;
             if (reasons.size() == 1 && reasons.contains(MatchReason.FULLTEXT)) score = Math.min(score, FULLTEXT_ONLY_CAP);

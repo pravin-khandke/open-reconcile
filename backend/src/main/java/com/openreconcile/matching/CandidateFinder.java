@@ -5,6 +5,7 @@ import com.openreconcile.admin.SettingsService;
 import com.openreconcile.domain.Invoice;
 import com.openreconcile.domain.InvoiceRepository;
 import com.openreconcile.domain.Payment;
+import com.openreconcile.mapping.CustomerMappingService;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -28,6 +29,9 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>{@code UTR}: invoice number equals the payment UTR (case and separators ignored).</li>
  *   <li>{@code CHEQUE_NO}: invoice number equals the cheque number.</li>
  *   <li>{@code INVOICE_NO_IN_NARRATION}: an invoice number appears in the narration (3 characters or more).</li>
+ *   <li>{@code CUSTOMER_ALIAS} and {@code MICR_MAPPING}: the payer alias or the MICR is mapped to a customer;
+ *       open invoices of that customer in the date window are returned. When both mappings point to different
+ *       customers the mapping stage is skipped instead of guessing.</li>
  *   <li>{@code TRIGRAM_NAME}: customer name similar to the payer, pg_trgm {@code %}, threshold 0.3.</li>
  *   <li>{@code LEVENSHTEIN_INVOICE_NO}: invoice number within a small edit distance of a narration word.</li>
  *   <li>{@code FULLTEXT}: see {@link #FULLTEXT_SQL}.</li>
@@ -117,6 +121,7 @@ public class CandidateFinder {
             + " JOIN invoice inv ON inv.id = a.invoice_id WHERE a.payment_id IN (" + PAST_PAYMENTS_SQL + ")"
             + " LIMIT " + (MAX_FULLTEXT_CUSTOMERS + 1);
     private static final String FULLTEXT_BASE = FROM + " WHERE i.customer_id = ANY(?) AND " + OPEN;
+    private static final String MAPPING_SQL = FROM + " WHERE i.customer_id = ? AND " + OPEN;
 
     /** Words too common in bank narrations to say anything about the customer. */
     private static final Set<String> STOP_WORDS = Set.of(
@@ -129,12 +134,15 @@ public class CandidateFinder {
     private final InvoiceRepository invoices;
     private final SettingsService settings;
     private final Scorer scorer;
+    private final CustomerMappingService mappings;
 
-    public CandidateFinder(JdbcTemplate jdbc, InvoiceRepository invoices, SettingsService settings, Scorer scorer) {
+    public CandidateFinder(JdbcTemplate jdbc, InvoiceRepository invoices, SettingsService settings, Scorer scorer,
+                           CustomerMappingService mappings) {
         this.jdbc = jdbc;
         this.invoices = invoices;
         this.settings = settings;
         this.scorer = scorer;
+        this.mappings = mappings;
     }
 
     @Transactional(readOnly = true)
@@ -173,6 +181,20 @@ public class CandidateFinder {
         int days = settings.getInt(SettingKey.DATE_WINDOW_DAYS);
         LocalDate from = p.getDate().minusDays(days);
         LocalDate to = p.getDate().plusDays(days);
+
+        Long aliasCustomer = mappings.customerIdForAlias(p.getPayer());
+        Long micrCustomer = mappings.customerIdForMicr(p.getMicr());
+        if (!(aliasCustomer != null && micrCustomer != null && !aliasCustomer.equals(micrCustomer))) {
+            Long mappedCustomer = aliasCustomer != null ? aliasCustomer : micrCustomer;
+            if (mappedCustomer != null && (customerId == null || customerId.equals(mappedCustomer))) {
+                if (aliasCustomer != null) {
+                    fuzzy(hits, MatchReason.CUSTOMER_ALIAS, MAPPING_SQL, mappedCustomer, currency, from, to, null);
+                }
+                if (micrCustomer != null) {
+                    fuzzy(hits, MatchReason.MICR_MAPPING, MAPPING_SQL, mappedCustomer, currency, from, to, null);
+                }
+            }
+        }
 
         String payerName = MatchText.normalizedName(p.getPayer());
         if (payerName.length() >= MatchText.MIN_KEY_CHARS) {
