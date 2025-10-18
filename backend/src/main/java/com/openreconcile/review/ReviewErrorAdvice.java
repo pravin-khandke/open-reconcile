@@ -1,5 +1,6 @@
 package com.openreconcile.review;
 
+import com.openreconcile.mapping.MappingController;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,7 +16,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /** JSON errors for the review API. Nothing here reveals a stack trace, an SQL text or a server path. */
-@RestControllerAdvice(assignableTypes = ReviewController.class)
+@RestControllerAdvice(assignableTypes = {ReviewController.class, MappingController.class})
 class ReviewErrorAdvice {
     private static final Logger log = LoggerFactory.getLogger(ReviewErrorAdvice.class);
 
