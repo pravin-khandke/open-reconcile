@@ -71,6 +71,7 @@ export interface PaymentDetail {
   date: string | null;
   payer: string | null;
   chequeNo: string | null;
+  micr?: string | null;
   utr: string | null;
   reference: string | null;
   narration: string | null;
