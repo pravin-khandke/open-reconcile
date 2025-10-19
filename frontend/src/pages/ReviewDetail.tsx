@@ -4,6 +4,7 @@ import { ApiError, api } from '../api';
 import { neededConfirmations } from '../components/approval';
 import { DifferenceBanner } from '../components/DifferenceBanner';
 import { FIELD_KEYS, PaymentFields, type FieldKey, type FormValues } from '../components/PaymentFields';
+import { MappingPrompt } from '../components/MappingPrompt';
 import { ProposalPanel } from '../components/ProposalPanel';
 import { amountText, parseAmount } from '../money';
 import type { EditRequest, PaymentDetail } from '../types';
@@ -36,6 +37,7 @@ export function ReviewDetail() {
   const [underOk, setUnderOk] = useState(false);
   const [lowOk, setLowOk] = useState(false);
   const [reason, setReason] = useState('');
+  const [mappingFor, setMappingFor] = useState<{ customerId: number; customerName: string } | null>(null);
 
   const show = useCallback((d: PaymentDetail) => {
     setDetail(d);
@@ -52,6 +54,7 @@ export function ReviewDetail() {
     setError(null);
     setNotice(null);
     setImageFailed(false);
+    setMappingFor(null);
     api
       .detail(id)
       .then((d) => live && show(d))
@@ -62,14 +65,17 @@ export function ReviewDetail() {
   }, [id, show]);
 
   /** Runs one change. A 409 means the payment moved on, so the latest version is loaded again. */
-  async function mutate(action: (d: PaymentDetail) => Promise<PaymentDetail>, done: string, conflict?: (e: ApiError) => string) {
-    if (!detail) return;
+  async function mutate(action: (d: PaymentDetail) => Promise<PaymentDetail>, done: string,
+                        conflict?: (e: ApiError) => string): Promise<PaymentDetail | null> {
+    if (!detail) return null;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      show(await action(detail));
+      const updated = await action(detail);
+      show(updated);
       setNotice(done);
+      return updated;
     } catch (e) {
       const err = e as Error;
       setError(err instanceof ApiError && err.status === 409 && conflict ? conflict(err) : err.message);
@@ -80,9 +86,18 @@ export function ReviewDetail() {
           setError((reloadError as Error).message);
         }
       }
+      return null;
     } finally {
       setBusy(false);
     }
+  }
+
+  async function linkInvoice(invoiceId: number, amount: string) {
+    const updated = await mutate((x) => api.link(x.id, { version: x.version, invoiceId, amount }), 'Invoice linked.');
+    if (!updated) return;
+    const allocation = updated.proposal?.allocations.find((a) => a.paymentId === updated.id)
+      ?? updated.proposal?.allocations[0];
+    if (allocation) setMappingFor({ customerId: allocation.customerId, customerName: allocation.customerName });
   }
 
   if (!detail || !form) {
@@ -174,7 +189,11 @@ export function ReviewDetail() {
           </section>
           <ProposalPanel detail={d} busy={busy}
                          onUnlink={(inv) => void mutate((x) => api.unlink(x.id, inv, x.version), 'Invoice unlinked.')}
-                         onLink={(inv, amount) => void mutate((x) => api.link(x.id, { version: x.version, invoiceId: inv, amount }), 'Invoice linked.')} />
+                         onLink={(inv, amount) => void linkInvoice(inv, amount)} />
+          {mappingFor && (
+            <MappingPrompt paymentId={d.id} customerId={mappingFor.customerId} customerName={mappingFor.customerName}
+                           payer={d.payer} micr={d.micr} onClose={() => setMappingFor(null)} />
+          )}
           <section aria-label="Decision" className="actions">
             <h2>Decision</h2>
             {open && need.overpayment && (
