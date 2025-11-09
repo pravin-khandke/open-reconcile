@@ -9,7 +9,7 @@ COPY plugin-api/src plugin-api/src
 COPY backend/src backend/src
 RUN mvn -q -B -pl backend -am -DskipTests package
 
-FROM eclipse-temurin:25_36-jre
+FROM eclipse-temurin:25.0.1_8-jre
 WORKDIR /app
 # OCR for check images: the Tesseract engine and the English language data. Add more languages with
 # tesseract-ocr-<code> packages (see the README). tess4j loads libtesseract through JNA by its plain name,
