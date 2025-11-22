@@ -24,6 +24,7 @@ describe('Confirm', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Open' }));
     const dialog = screen.getByRole('alertdialog');
     expect(dialog.tagName).toBe('DIALOG');
+    expect(dialog).toHaveAccessibleDescription('Body');
     expect(dialog).toHaveAttribute('open');
     expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
   });

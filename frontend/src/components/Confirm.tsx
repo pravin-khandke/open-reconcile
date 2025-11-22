@@ -32,13 +32,13 @@ export function Confirm({ title, children, confirmLabel, busyLabel, danger, busy
   }, [opener]);
 
   return (
-    <dialog ref={dialog} role="alertdialog" aria-labelledby="confirm-title" className="dialog"
+    <dialog ref={dialog} role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-body" className="dialog"
             onCancel={(e) => {
               e.preventDefault();
               if (!busy) onCancel();
             }}>
       <h2 id="confirm-title">{title}</h2>
-      <div>{children}</div>
+      <div id="confirm-body">{children}</div>
       <div className="actions">
         <button type="button" ref={cancel} disabled={busy} onClick={onCancel}>Cancel</button>
         <button type="button" className={danger ? 'danger' : 'primary'} disabled={busy} onClick={onConfirm}>
