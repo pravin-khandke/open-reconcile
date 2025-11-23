@@ -21,6 +21,13 @@ RUN apt-get update \
     && ln -s "$(ls /usr/lib/*-linux-gnu/liblept.so.5 | head -n 1)" /usr/local/lib/libleptonica.so \
     && ls /usr/share/tesseract-ocr/*/tessdata/eng.traineddata
 ENV TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata
+# Run as a fixed non-root user. The data folders belong to it, and docker compose can run the container with
+# another uid (APP_UID and APP_GID) to match the owner of the folders that are mounted from the host.
+RUN groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin app \
+    && mkdir -p /data/inbound /data/outbound /data/plugins /data/uploads \
+    && chown -R app:app /data
 COPY --from=build /src/backend/target/backend-*.jar app.jar
+USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["java", "-Djna.library.path=/usr/local/lib", "-jar", "app.jar"]
