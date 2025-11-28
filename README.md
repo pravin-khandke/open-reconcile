@@ -1,22 +1,55 @@
 # open-reconcile
 
-Open source bank reconciliation: a Spring Boot REST API on PostgreSQL, with a React frontend to follow.
+Open source bank reconciliation. It reads bank statements, ACH files and scanned checks, proposes which open invoices each payment settles, lets a person confirm every match, and writes an allocation file for your ERP. The backend is a Spring Boot REST API on PostgreSQL and the frontend is a React app. It handles US (USD, ACH) and Indian (INR, NEFT, RTGS, UPI, IMPS) payments.
+
+## Features
+
+- Imports from the browser, from the API, or from a watched inbound folder. Built in readers for NACHA (ACH) files, CSV and Excel bank statements through input profiles, and scanned checks with OCR.
+- Customers and invoices come in through the same pipeline, with their own input profiles.
+- Matching proposes exact matches, splits across several invoices, one payment for several invoices, overpayments and underpayments. Nothing is ever approved automatically.
+- A review screen with the check image, the evidence for each proposal, version checks against two people editing the same payment, and an audit trail.
+- Export of one row per confirmed allocation, with output profiles that set the format (CSV, XLS, XLSX), the columns, their order and names.
+- Admin screens for users, settings, profiles and plugins. Reviewers cannot see or open them.
 
 ## Quick start
 
-```
-docker compose up --build
-```
-
-The API listens on http://localhost:8080. Check it with:
+You need Docker with Compose. Set the first admin before the first start (see the next section), then run:
 
 ```
-curl http://localhost:8080/api/health
+export ADMIN_USERNAME=admin
+export ADMIN_PASSWORD='a-long-unique-password'
+docker compose up --build -d
 ```
 
-Files are exchanged through four folders mounted into the backend container: `inbound/` (statements and ledger exports), `outbound/` (generated output), `plugins/` (parser plugins) and `uploads/` (a copy of every received file, see retention below).
+Open http://localhost:3000 and sign in. Check the API through the web server with:
 
-Session cookie settings: set `SESSION_COOKIE_SECURE=true` when serving over HTTPS (default `false` for local use), and `FORWARD_HEADERS_STRATEGY` (default `native`) so the app honours `X-Forwarded-*` headers from a TLS-terminating proxy.
+```
+curl http://localhost:3000/api/health
+```
+
+Ports:
+
+| Port | What |
+| --- | --- |
+| 3000 | The web app (nginx). It serves the frontend and forwards `/api/` to the backend. Use this one. |
+| 8080 | The backend API directly. Remove this mapping from `docker-compose.yml` in production. |
+
+The images use exact version tags (`node:22.16.0`, `nginx:1.28.0`, `postgres:17.5`, `eclipse-temurin:21.0.7_6-jre`). Image digests are not pinned. `docker compose down` stops the stack and keeps the database volume.
+
+### First admin
+
+The first admin is created at startup from `ADMIN_USERNAME` and `ADMIN_PASSWORD`, and only when the user table is empty. If either variable is empty, nothing is created and nobody can sign in. The bootstrap step does not apply the password policy, so choose a long unique password yourself. The policy used everywhere else (creating users, changing passwords) is at least 12 characters and not a common password. Never use a default or shared password. Once you can sign in, change the password in the admin screen and remove both variables from your environment, they are ignored after the first user exists.
+
+### Folders and permissions
+
+`inbound/`, `outbound/`, `plugins/` and `uploads/` in the project folder are mounted into the backend container as `/data/inbound`, `/data/outbound`, `/data/plugins` and `/data/uploads`. The backend runs as user 10001, so these folders must be writable for that user. On Linux either `chown 10001:10001` them or start with your own ids: `APP_UID=$(id -u) APP_GID=$(id -g) docker compose up -d`. Docker Desktop on macOS and Windows maps the owner for you. The folder locations are settings, so an admin can point the application at other paths inside the container.
+
+## The main flow
+
+1. Import customers and invoices, then bank files. Use the Import page, the API, or drop files into `inbound/`.
+2. Matching runs by itself after each import (and every 10 minutes) and turns new payments into proposals.
+3. A reviewer opens the review queue, checks each proposal and its evidence, edits links if needed, and approves. An over or underpayment needs an explicit confirmation.
+4. Choose an output profile on the Export page. The allocation file lands in `outbound/` and the payments become EXPORTED. Your ERP picks the file up from there.
 
 ## Importing files
 
@@ -46,14 +79,80 @@ The built-in plugin `check-ocr` reads scanned checks from `.pdf`, `.png`, `.jpg`
 - If the engine or the language data is missing, the plugin still loads, and an import of a check file fails with `OCR engine not available: <reason>`.
 - Sample files are in `sample-data/checks/` (fictional checks drawn by the tests).
 
+## Profiles
+
+An input profile tells the importer how to read a CSV or Excel file: the kind (`BANK_STATEMENT`, `INVOICES` or `CUSTOMERS`), the delimiter, whether there is a header row, the date format, and a column mapping from fields (`DATE`, `AMOUNT`, `CURRENCY`, `UTR`, `CHEQUE_NO`, `NARRATION`, `PAYER`, `INVOICE_NO`, `DUE_DATE`, `CUSTOMER_REF`, `CUSTOMER_NAME`) to the column names or numbers of the file. A bank statement profile needs at least `AMOUNT` and `DATE`. An invoice profile needs `INVOICE_NO`, `CUSTOMER_REF`, `AMOUNT` and `DATE`. A customer profile needs `CUSTOMER_REF` and `CUSTOMER_NAME`. For the inbound folder, create a subfolder with the same name as the profile (`inbound/India Bank/statement.csv`). Profiles can be exported and imported as JSON files in the admin screen.
+
+An output profile describes the file for your ERP: format (CSV, XLS or XLSX), delimiter, header row, date format, encoding, and the columns in order with their labels. The available fields are `PAYMENT_DATE`, `PAYMENT_REF`, `PAYER`, `CUSTOMER_REF`, `CUSTOMER_NAME`, `INVOICE_NO`, `APPLIED_AMOUNT`, `PAYMENT_AMOUNT`, `CURRENCY`, `MATCH_CASE` and `STATUS`. A profile called Default CSV exists from the start.
+
+The folder `sample-data/` has fictional files to try this out: `customers.csv`, `invoices.csv`, `us-bank-statement.csv`, `in-bank-statement.csv`, `sample.ach` and `sample-returns.ach`.
+
+## Plugins
+
+A plugin is a JAR that teaches the application one more file format. Put it in the plugins folder (`plugins/`, setting `PLUGIN_PATH`) and restart. Admins can see the loaded plugins and switch each one on or off. Plugins are not sandboxed and run with the rights of the application, so install only code you trust. How to write one is in [docs/plugins.md](docs/plugins.md).
+
+## Settings
+
+Admins change these in the Settings screen. Every change is audited and takes effect without a restart.
+
+| Group | Settings |
+| --- | --- |
+| Matching | `AMOUNT_TOLERANCE`, `DATE_WINDOW_DAYS`, `MAX_SPLIT_INVOICES`, `CONFIDENCE_HIGH`, `CONFIDENCE_LOW` |
+| Currencies | `ENABLED_CURRENCIES` (default INR,USD), `DEFAULT_CURRENCY` |
+| Folders | `INBOUND_PATH`, `OUTBOUND_PATH`, `OUTBOUND_FILE_MODE`, `PLUGIN_PATH`, `INBOUND_POLL_SECONDS` |
+| OCR | `OCR_LANGUAGE`, `OCR_LOW_CONFIDENCE` |
+| Data | `RETENTION_DAYS` (default 365) |
+
+Startup values come from environment variables: `DB_URL`, `DB_USER`, `DB_PASSWORD`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_COOKIE_SECURE`, `FORWARD_HEADERS_STRATEGY`, `APP_STORAGE_DIR`, `APP_RETENTION_CRON` and `APP_MATCHING_CRON`.
+
+## Security notes
+
+- Serve the app over HTTPS and set `SESSION_COOKIE_SECURE=true` so the session cookie gets the Secure flag. Keep `FORWARD_HEADERS_STRATEGY=framework` (the compose default) so the backend trusts the headers of the web server in front of it. If a TLS proxy sits in front of the bundled nginx, change `X-Forwarded-Proto` in `frontend/nginx.conf` to pass the proxy's value.
+- Login throttling is not built in. Put a rate limit on the login path in your reverse proxy or firewall.
+- Cross site request forgery is handled by requiring the header `X-Requested-With: XMLHttpRequest` on every state changing call, together with a same site session cookie. Any API client you write must send it.
+- The nginx image sends `nosniff`, `X-Frame-Options: DENY`, a strict Referrer-Policy and a Content-Security-Policy that allows only the same origin.
+- Reviewers can import, review and export but cannot open or call anything under `/api/admin`.
+- Back up the PostgreSQL database and the `uploads/` folder. The database has the payments, invoices, audit log and settings. The uploads are the original files.
+- Input files must be UTF-8. Other encodings are not detected or converted.
+- Change the database password in `docker-compose.yml` (both places) for anything beyond a local trial.
+
+## India notes
+
+INR is enabled by default. Amounts with lakh grouping such as `1,25,000.50` and `45,67,890.25` are read correctly, and so are dates in `dd/mm/yyyy` form when the input profile says so. The UTR of NEFT, RTGS, UPI and IMPS transfers is stored on the payment, used to skip duplicate imports, and used as a strong signal when it equals an invoice number. A numeric date on a scanned check is read day first for INR and month first for other currencies, and is flagged for review. Indian banks use many layouts, so each bank is covered by an input profile or a plugin.
+
+## Operations
+
 Retention: the original uploads are kept under `APP_STORAGE_DIR` (default `/data/uploads`) and deleted by a daily job (03:15, change with `APP_RETENTION_CRON`) once they are older than `RETENTION_DAYS`. Payments, invoices, import rows and the audit log are kept.
 
 Export: `POST /api/export` (admin or reviewer) writes every APPROVED payment to `OUTBOUND_PATH` with an output profile (one row per confirmed allocation) and marks the payments EXPORTED. The file is written as a hidden `.export-<n>.tmp`, the database commit happens, and only then the file is renamed to `<profile>_<yyyyMMdd-HHmmss>_<batchId>.<csv|xls|xlsx>`, so a visible file always belongs to a committed batch. Point the ERP pickup at that folder and ignore names that start with a dot. If the rename fails the call answers 500 PUBLISH_FAILED with the batch id (the payments stay EXPORTED): fix the folder and call `POST /api/export/batches/{id}/re-export`, or restart the application (it publishes pending batches and removes orphan temp files at startup). `OUTBOUND_FILE_MODE` (default `0640`, octal) sets the permissions of the files on POSIX file systems. CSV cells that start with `=`, `+`, `-`, `@`, tab or CR get a leading `'` (formula injection), Excel cells keep the text and use the quote prefix style.
 
+At startup the application publishes export batches that are still pending, and removes orphan temporary files. A matching run also happens every 10 minutes (`APP_MATCHING_CRON`, a dash switches it off).
+
 ## Development
 
-Requires JDK 21 or newer and Docker (the tests start PostgreSQL through Testcontainers).
+Requires JDK 21 or newer, Maven, Node 22 and Docker (the backend tests start PostgreSQL through Testcontainers).
 
 ```
-mvn test
+mvn test                         # backend, whole reactor (includes the end to end test)
+cd frontend && npm test          # frontend unit tests
+cd frontend && npm run typecheck
+cd frontend && npm run build
 ```
+
+To work on the frontend, start PostgreSQL (for example `docker compose up -d db`), run the backend with `mvn -pl backend spring-boot:run` (set `ADMIN_USERNAME`, `ADMIN_PASSWORD` and the `INBOUND_DIR`, `OUTBOUND_DIR`, `PLUGINS_DIR` and `APP_STORAGE_DIR` paths to local folders), then run `npm run dev` in `frontend/`. The dev server listens on http://localhost:5173 and proxies `/api` to port 8080.
+
+OCR needs Tesseract 5 with the language data on the machine that runs the backend. On macOS use `brew install tesseract`, on Debian or Ubuntu `apt install tesseract-ocr tesseract-ocr-eng`. Tests that do not read images run without it.
+
+## Known limitations
+
+- There is no invoice search endpoint, so the review screen links an invoice by its id.
+- Invoice PDFs are not read, there is no OCR for invoices.
+- A Bank of America plugin is not shipped until a real sample layout is available.
+- A return or reversal is stored, but it is not linked back to its original credit.
+- Settings are last write wins. Two admins saving at once overwrite each other.
+- Input profiles have no charset option, files must be UTF-8.
+- An ACH file dropped in the inbound folder is read as USD. Use the upload form to choose another currency.
+
+## License
+
+No license file is included yet. The owner needs to choose a license before the code is shared.
