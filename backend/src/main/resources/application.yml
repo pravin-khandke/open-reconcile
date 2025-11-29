@@ -1,4 +1,10 @@
 spring:
+  # The services and the strict JSON reader use Jackson 2 (spring-boot-jackson2).
+  # Without this, Spring MVC would convert request bodies with Jackson 3 and reject
+  # com.fasterxml.jackson.databind.JsonNode parameters.
+  http:
+    converters:
+      preferred-json-mapper: jackson2
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/openreconcile}
     username: ${DB_USER:openreconcile}

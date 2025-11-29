@@ -15,7 +15,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 
 /** Cross cutting rules of every /api/admin route: roles, the AJAX header, bounded bodies and the audit trail. */
 class AdminApiTest extends AdminTestBase {
@@ -51,10 +51,13 @@ class AdminApiTest extends AdminTestBase {
             new Route(GET, "/api/admin/settings", false, false),
             new Route(PUT, "/api/admin/settings", false, true));
 
-    private MockHttpServletRequestBuilder build(Route r, MockHttpSession s, boolean ajax) {
-        MockHttpServletRequestBuilder b = r.multipart()
-                ? multipart(r.path()).file(new MockMultipartFile("file", "p.json", "application/json", "{}".getBytes()))
-                : org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request(r.method(), r.path());
+    private AbstractMockHttpServletRequestBuilder<?> build(Route r, MockHttpSession s, boolean ajax) {
+        AbstractMockHttpServletRequestBuilder<?> b;
+        if (r.multipart()) {
+            b = multipart(r.path()).file(new MockMultipartFile("file", "p.json", "application/json", "{}".getBytes()));
+        } else {
+            b = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request(r.method(), r.path());
+        }
         if (s != null) b.session(s);
         if (ajax) b.header("X-Requested-With", "XMLHttpRequest");
         if (!r.multipart() && r.mutating() && r.method() != DELETE) b.contentType("application/json").content(JSON_BODY);
