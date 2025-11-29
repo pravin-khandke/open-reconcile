@@ -3,7 +3,7 @@
 # Set ADMIN_USERNAME and ADMIN_PASSWORD before the first start, see the README.
 services:
   db:
-    image: postgres:18.0
+    image: postgres:18.1
     restart: unless-stopped
     environment:
       POSTGRES_DB: openreconcile
