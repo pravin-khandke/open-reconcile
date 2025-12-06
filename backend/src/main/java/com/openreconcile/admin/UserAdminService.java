@@ -21,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class UserAdminService {
-    private static final Pattern USERNAME = Pattern.compile("[a-z0-9._-]{3,64}");
+    public static final Pattern USERNAME = Pattern.compile("[a-z0-9._-]{3,64}");
 
     private final UserRepository repo;
     private final PasswordEncoder encoder;
