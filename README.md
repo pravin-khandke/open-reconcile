@@ -38,7 +38,7 @@ The images use exact version tags (`node:22.16.0`, `nginx:1.28.0`, `postgres:17.
 
 ### First admin
 
-The first admin is created at startup from `ADMIN_USERNAME` and `ADMIN_PASSWORD`, and only when the user table is empty. If either variable is empty, nothing is created and nobody can sign in. The bootstrap step does not apply the password policy, so choose a long unique password yourself. The policy used everywhere else (creating users, changing passwords) is at least 12 characters and not a common password. Never use a default or shared password. Once you can sign in, change the password in the admin screen and remove both variables from your environment, they are ignored after the first user exists.
+The first admin is created at startup from `ADMIN_USERNAME` and `ADMIN_PASSWORD`, and only when the user table is empty. If either variable is empty, nothing is created and nobody can sign in. The username is trimmed and lowercased and must be 3 to 64 characters of a-z, 0-9, dot, dash and underscore. The password must pass the same policy as every other account: at least 12 characters, at most 72 bytes, not blank, not equal to the username and not a common password. When a value breaks a rule the application refuses to start and the log names the rule (never the password), so no weak admin is ever created. Never use a default or shared password. Once you can sign in, change the password in the admin screen and remove both variables from your environment, they are ignored after the first user exists.
 
 ### Folders and permissions
 
@@ -109,7 +109,7 @@ Startup values come from environment variables: `DB_URL`, `DB_USER`, `DB_PASSWOR
 
 - Serve the app over HTTPS and set `SESSION_COOKIE_SECURE=true` so the session cookie gets the Secure flag. Keep `FORWARD_HEADERS_STRATEGY=framework` (the compose default) so the backend trusts the headers of the web server in front of it. If a TLS proxy sits in front of the bundled nginx, change `X-Forwarded-Proto` in `frontend/nginx.conf` to pass the proxy's value.
 - Login throttling is not built in. Put a rate limit on the login path in your reverse proxy or firewall.
-- Cross site request forgery is handled by requiring the header `X-Requested-With: XMLHttpRequest` on every state changing call, together with a same site session cookie. Any API client you write must send it.
+- Cross site request forgery is handled by a same site session cookie and by requiring the header `X-Requested-With: XMLHttpRequest` on every state changing call except login and logout. The login form is protected by the credentials themselves, and logout only ends the caller's own session. Any API client you write must send the header on all other POST, PUT and DELETE calls.
 - The nginx image sends `nosniff`, `X-Frame-Options: DENY`, a strict Referrer-Policy and a Content-Security-Policy that allows only the same origin.
 - Reviewers can import, review and export but cannot open or call anything under `/api/admin`.
 - Back up the PostgreSQL database and the `uploads/` folder. The database has the payments, invoices, audit log and settings. The uploads are the original files.
