@@ -28,7 +28,7 @@
     <flyway.version>11.13.0</flyway.version>
     <postgresql.version>42.7.8</postgresql.version>
     <testcontainers.version>1.21.0</testcontainers.version>
-    <junit-jupiter.version>5.13.0</junit-jupiter.version>
+    <junit-jupiter.version>6.0.0</junit-jupiter.version>
     <poi.version>5.4.0</poi.version>
     <opencsv.version>5.12.0</opencsv.version>
     <!-- Both released before 2024-12-02, the date of the next scheduled commit -->
