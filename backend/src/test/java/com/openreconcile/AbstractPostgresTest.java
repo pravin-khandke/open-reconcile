@@ -7,7 +7,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 /** Shared PostgreSQL container for integration tests. One container per JVM. */
 public abstract class AbstractPostgresTest {
 
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:18.1");
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:18.2");
 
     static {
         POSTGRES.start();
