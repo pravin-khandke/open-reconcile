@@ -34,7 +34,7 @@ Ports:
 | 3000 | The web app (nginx). It serves the frontend and forwards `/api/` to the backend. Use this one. |
 | 8080 | The backend API directly. Remove this mapping from `docker-compose.yml` in production. |
 
-The images use exact version tags (`node:22.16.0`, `nginx:1.28.0`, `postgres:17.5`, `eclipse-temurin:21.0.7_6-jre`). Image digests are not pinned. `docker compose down` stops the stack and keeps the database volume.
+The images use exact version tags (`node:22.16.0`, `nginx:1.28.0`, `postgres:18.3`, `eclipse-temurin:25.0.3_9-jre`). Image digests are not pinned. `docker compose down` stops the stack and keeps the database volume.
 
 ### First admin
 
@@ -130,7 +130,7 @@ At startup the application publishes export batches that are still pending, and 
 
 ## Development
 
-Requires JDK 21 or newer, Maven, Node 22 and Docker (the backend tests start PostgreSQL through Testcontainers).
+Requires JDK 25 or newer, Maven, Node 22 and Docker (the backend tests start PostgreSQL through Testcontainers).
 
 ```
 mvn test                         # backend, whole reactor (includes the end to end test)
