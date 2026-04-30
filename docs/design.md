@@ -71,7 +71,7 @@ Defaults ship with sensible values so the system works before an admin changes a
 
 - Single company per installation. Simple login with roles (admin, reviewer).
 - Project rule: use only libraries and versions available on each commit's date.
-- The project is built as a simulated history starting 1 October 2024 (see Simulated history and upgrade plan). Early versions are limited to what existed then (for example Java 21, Spring Boot 3.3.x, PostgreSQL 17, React 18).
+- The project is built as a simulated history from 1 October 2024 to 29 April 2026 (see Simulated history and upgrade plan). Early versions are limited to what existed then (for example Java 21, Spring Boot 3.3.x, PostgreSQL 17, React 18).
 - Commit rules live in `CLAUDE.md` (daily limits, weekend and evening bias, no Claude attribution). `CLAUDE.md` is never committed.
 - All documentation lives in `docs/` and is committed there.
 - Open-source friendly licenses only.
