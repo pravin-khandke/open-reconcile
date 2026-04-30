@@ -117,7 +117,7 @@ export function ReviewDetail() {
     const edit: EditRequest = { version: d.version };
     for (const k of changed) edit[k as FieldKey] = form![k];
     if (changed.includes('amount') && form!.amount.trim() !== '' && parseAmount(form!.amount) === null) {
-      setAmountError('Amount must be digits with at most two decimals.');
+      setAmountError('Amount must be digits with at most four decimals.');
       return;
     }
     if (changed.includes('amount')) edit.amount = form!.amount.trim();

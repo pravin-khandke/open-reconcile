@@ -33,9 +33,6 @@ openreconcile:
   admin:
     username: ${ADMIN_USERNAME:}
     password: ${ADMIN_PASSWORD:}
-  inbound-dir: ${INBOUND_DIR:/data/inbound}
-  outbound-dir: ${OUTBOUND_DIR:/data/outbound}
-  plugins-dir: ${PLUGINS_DIR:/data/plugins}
 
 app:
   storage:
