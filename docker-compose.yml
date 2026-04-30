@@ -11,7 +11,7 @@ services:
       # Change this for anything but a local trial and set DB_PASSWORD below to the same value.
       POSTGRES_PASSWORD: openreconcile
     volumes:
-      - db-data:/var/lib/postgresql/data
+      - db-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U openreconcile -d openreconcile"]
       interval: 5s

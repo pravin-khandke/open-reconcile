@@ -113,6 +113,7 @@ Startup values come from environment variables: `DB_URL`, `DB_USER`, `DB_PASSWOR
 - The nginx image sends `nosniff`, `X-Frame-Options: DENY`, a strict Referrer-Policy and a Content-Security-Policy that allows only the same origin.
 - Reviewers can import, review and export but cannot open or call anything under `/api/admin`.
 - Back up the PostgreSQL database and the `uploads/` folder. The database has the payments, invoices, audit log and settings. The uploads are the original files.
+- Upgrading an existing PostgreSQL 17 volume to 18: the 18 image stores data under `/var/lib/postgresql/18/docker` and the compose volume is mounted at `/var/lib/postgresql`. Dump and restore, or use `pg_upgrade`. Do not reuse a 17 data directory in place.
 - Input files must be UTF-8. Other encodings are not detected or converted.
 - Change the database password in `docker-compose.yml` (both places) for anything beyond a local trial.
 
@@ -139,7 +140,7 @@ cd frontend && npm run typecheck
 cd frontend && npm run build
 ```
 
-To work on the frontend, start PostgreSQL (for example `docker compose up -d db`), run the backend with `mvn -pl backend spring-boot:run` (set `ADMIN_USERNAME`, `ADMIN_PASSWORD` and the `INBOUND_DIR`, `OUTBOUND_DIR`, `PLUGINS_DIR` and `APP_STORAGE_DIR` paths to local folders), then run `npm run dev` in `frontend/`. The dev server listens on http://localhost:5173 and proxies `/api` to port 8080.
+To work on the frontend, start PostgreSQL (for example `docker compose up -d db`), then run the backend with `mvn -pl backend spring-boot:run`. Set `ADMIN_USERNAME` and `ADMIN_PASSWORD`, and `APP_STORAGE_DIR` if uploads should live outside `/data/uploads`. After signing in, change the inbound, outbound and plugin folder paths in the admin Settings screen. Then run `npm run dev` in `frontend/`. The dev server listens on http://localhost:5173 and proxies `/api` to port 8080.
 
 OCR needs Tesseract 5 with the language data on the machine that runs the backend. On macOS use `brew install tesseract`, on Debian or Ubuntu `apt install tesseract-ocr tesseract-ocr-eng`. Tests that do not read images run without it.
 
@@ -152,7 +153,9 @@ OCR needs Tesseract 5 with the language data on the machine that runs the backen
 - Settings are last write wins. Two admins saving at once overwrite each other.
 - Input profiles have no charset option, files must be UTF-8.
 - An ACH file dropped in the inbound folder is read as USD. Use the upload form to choose another currency.
+- On a multi-payment proposal, one low-confidence acknowledgment covers every payment in the group, but the review screen shows only the opened payment's flagged fields. If approval is refused for a partner payment, open that payment and approve from there. Its flagged fields are shown there.
+- A difference within `AMOUNT_TOLERANCE` counts as balanced, so an invoice can keep a small remainder without a confirmation. Link the remainder explicitly or set the tolerance to zero if invoices must close exactly.
 
 ## License
 
-No license file is included yet. The owner needs to choose a license before the code is shared.
+This project is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).

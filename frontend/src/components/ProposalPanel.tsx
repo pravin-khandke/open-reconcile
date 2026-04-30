@@ -21,7 +21,7 @@ export function ProposalPanel({ detail, busy, onUnlink, onLink }: Props) {
     e.preventDefault();
     const amt = parseAmount(amount);
     if (!/^\d+$/.test(invoiceId.trim())) return setFormError('Invoice id must be a number.');
-    if (!amt || Number(amt) <= 0) return setFormError('Amount must be above zero with at most two decimals.');
+    if (!amt || Number(amt) <= 0) return setFormError('Amount must be above zero with at most four decimals.');
     setFormError(null);
     onLink(Number(invoiceId.trim()), amt);
     setInvoiceId('');

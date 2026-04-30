@@ -4,7 +4,7 @@ This plan fixes which dependency versions the simulated history may use, and whe
 
 ## Project end
 
-The project owner ended the simulated history on 29 April 2026, earlier than the 9 December 2026 date this plan was written for. Upgrades whose release date is after 29 April 2026 were therefore not adopted, even where the tables below list a planned adoption date, and the 2026-12-09 references in the rules describe the original plan. The last adopted versions are Spring Boot 4.0.0 with Spring Security 7.0.0, Java 25.0.3, PostgreSQL 18.3, Flyway 12.5.0, PostgreSQL JDBC 42.7.11, JUnit 6.0.0, Testcontainers 2.0.0, Vite 8.0.0, Vitest 4.1.0, TypeScript 6.0.2, React 19.2.0, react-router-dom 7.14.0, Apache POI 5.5.0, opencsv 5.12.0 and tess4j 5.18.0.
+The project owner ended the simulated history on 29 April 2026, earlier than the 9 December 2026 date this plan was written for. Upgrades whose release date is after 29 April 2026 were therefore not adopted, even where the tables below list a planned adoption date, and the 2026-12-09 references in the rules describe the original plan. The final batch was adopted early, still after each real release date, so the history could end on 29 April 2026. The last adopted versions are Spring Boot 4.0.0 with Spring Security 7.0.0, Java 25.0.3, PostgreSQL 18.3, Flyway 12.5.0, PostgreSQL JDBC 42.7.11, JUnit 6.0.0, Testcontainers 2.0.0, Vite 8.0.0, Vitest 4.1.0, TypeScript 6.0.2, React 19.2.0, react-router-dom 7.14.0, Apache POI 5.5.0, opencsv 5.12.0 and tess4j 5.18.0.
 
 ## Rules
 

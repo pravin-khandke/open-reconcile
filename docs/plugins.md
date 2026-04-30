@@ -8,7 +8,7 @@ into payment, invoice or customer records. The core application does not change.
 Plugins are not sandboxed. A plugin runs inside the application process with the same operating
 system permissions as the application. It can read environment variables, which include the database
 URL and password, open files and network connections, and write to the database if it finds a way to.
-Java 21 has no way to stop that. Install only plugins you trust and have reviewed.
+The JVM no longer offers a practical way to stop that. Install only plugins you trust and have reviewed.
 
 What the application does:
 
