@@ -15,10 +15,10 @@ WORKDIR /app
 # tesseract-ocr-<code> packages (see the README). tess4j loads libtesseract through JNA by its plain name,
 # and the Debian packages only ship the versioned files, so link them into /usr/local/lib.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng libtesseract5 liblept5 \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/* \
     && ln -s "$(ls /usr/lib/*-linux-gnu/libtesseract.so.5 | head -n 1)" /usr/local/lib/libtesseract.so \
-    && ln -s "$(ls /usr/lib/*-linux-gnu/liblept.so.5 | head -n 1)" /usr/local/lib/libleptonica.so \
+    && ln -s "$(ls /usr/lib/*-linux-gnu/libleptonica.so.* | head -n 1)" /usr/local/lib/libleptonica.so \
     && ls /usr/share/tesseract-ocr/*/tessdata/eng.traineddata
 ENV TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata
 # Run as a fixed non-root user. The data folders belong to it, and docker compose can run the container with
