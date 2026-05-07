@@ -16,4 +16,40 @@ import org.springframework.util.MimeTypeUtils;
 @Component
 public class SpringAiGateway {
     private final ChatClient chatClient;
+
+    public SpringAiGateway(ChatClient.Builder builder) {
+        this.chatClient = builder.build();
+    }
+
+    /** Sends a system and a user text message and returns the model's text answer. */
+    public String completeText(String system, String user) {
+        try {
+            String content = chatClient.prompt().system(system).user(user).call().content();
+            if (content == null || content.isBlank()) throw new AiCallException("the AI model returned an empty answer");
+            return content;
+        } catch (AiCallException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new AiCallException("the AI model call failed (" + e.getClass().getSimpleName() + ")", e);
+        }
+    }
+
+    /** Sends a system message, a user instruction and one image, and returns the model's text answer. */
+    public String completeWithImage(String system, String user, byte[] image, String mimeType) {
+        Media media = Media.builder()
+                .mimeType(MimeTypeUtils.parseMimeType(mimeType))
+                .data(image)
+                .build();
+        try {
+            String content = chatClient.prompt().system(system)
+                    .user(u -> u.text(user).media(media))
+                    .call().content();
+            if (content == null || content.isBlank()) throw new AiCallException("the AI model returned an empty answer");
+            return content;
+        } catch (AiCallException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new AiCallException("the AI model call failed (" + e.getClass().getSimpleName() + ")", e);
+        }
+    }
 }
