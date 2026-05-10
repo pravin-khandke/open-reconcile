@@ -24,4 +24,15 @@ import java.util.Set;
  * and oversized values are cut to the same limits as the local route.
  */
 public final class AiCheckParser {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Set<String> FIELDS = Set.of("payer", "amount", "date", "chequeNo", "micr");
+    private static final double MISSING_CONFIDENCE = 0.5;
+    private static final int MAX_PAYER = 255;
+    private static final int MAX_CHEQUE = 32;
+    private static final int MAX_MICR = 100;
+    private static final int MAX_MEMO = 1000;
+    private static final int MAX_WARNINGS = 20;
+    private static final int MAX_AMOUNT_INTEGER_DIGITS = 12;
+
+    private AiCheckParser() {}
 }
