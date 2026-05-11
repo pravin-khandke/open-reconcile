@@ -35,4 +35,59 @@ public final class AiCheckParser {
     private static final int MAX_AMOUNT_INTEGER_DIGITS = 12;
 
     private AiCheckParser() {}
+
+    /** Parses the model answer. Throws {@link OcrException} when no JSON object can be found at all. */
+    public static CheckReadResult parse(String content, ExtractionHints hints) throws OcrException {
+        JsonNode root = readObject(content);
+        List<String> warnings = new ArrayList<>();
+        Map<String, Double> confidence = new LinkedHashMap<>();
+        JsonNode confNode = root.path("confidence");
+        if (confNode.isObject()) {
+            confNode.fields().forEachRemaining(e -> {
+                if (e.getValue().isNumber()) {
+                    double v = e.getValue().asDouble();
+                    if (Double.isFinite(v)) confidence.put(e.getKey(), Math.max(0, Math.min(1, v)));
+                }
+            });
+        }
+
+        String payer = text(root, "payer", MAX_PAYER, warnings);
+        BigDecimal amount = amount(root, "amount", warnings);
+        LocalDate date = date(root, "date", warnings);
+        String chequeNo = chequeNo(root, "chequeNo", warnings);
+        String micr = digitsAndSpaces(root, "micr", MAX_MICR, warnings);
+        String memo = text(root, "memo", MAX_MEMO, new ArrayList<>());
+
+        Map<String, Double> fieldConf = new LinkedHashMap<>();
+        Set<String> low = new LinkedHashSet<>();
+        double threshold = hints.lowConfidenceThreshold();
+        Object[] values = {payer, amount, date, chequeNo, micr};
+        String[] names = {"payer", "amount", "date", "chequeNo", "micr"};
+        for (int i = 0; i < names.length; i++) {
+            String name = names[i];
+            if (values[i] == null) {
+                low.add(name);
+                continue;
+            }
+            Double c = confidence.get(name);
+            if (c == null) {
+                c = MISSING_CONFIDENCE;
+                warnings.add("the AI answer gave no confidence for " + name + ", treated as low");
+            }
+            fieldConf.put(name, c);
+            if (c < threshold) low.add(name);
+        }
+
+        JsonNode warnNode = root.path("warnings");
+        if (warnNode.isArray()) {
+            for (JsonNode w : warnNode) {
+                if (w.isTextual() && !w.asText().isBlank()) {
+                    String clean = cap(w.asText().trim().replaceAll("[\\r\\n]+", " "), 300);
+                    if (!warnings.contains(clean)) warnings.add(clean);
+                    if (warnings.size() >= MAX_WARNINGS) break;
+                }
+            }
+        }
+        return new CheckReadResult(new CheckFields(payer, amount, date, chequeNo, micr, fieldConf, low, warnings), memo);
+    }
 }
