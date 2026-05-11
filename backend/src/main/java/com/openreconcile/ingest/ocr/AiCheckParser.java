@@ -90,4 +90,64 @@ public final class AiCheckParser {
         }
         return new CheckReadResult(new CheckFields(payer, amount, date, chequeNo, micr, fieldConf, low, warnings), memo);
     }
+
+    private static JsonNode readObject(String content) throws OcrException {
+        if (content == null) throw new OcrException("AI OCR returned an empty answer");
+        String text = content.trim();
+        int start = text.indexOf('{');
+        int end = text.lastIndexOf('}');
+        if (start < 0 || end <= start) throw new OcrException("AI OCR returned an answer that is not a JSON object");
+        try {
+            JsonNode node = JSON.readTree(text.substring(start, end + 1));
+            if (node == null || !node.isObject()) throw new OcrException("AI OCR returned an answer that is not a JSON object");
+            return node;
+        } catch (JsonProcessingException e) {
+            throw new OcrException("AI OCR returned an answer that is not valid JSON", false, e);
+        }
+    }
+
+    private static String text(JsonNode root, String field, int max, List<String> warnings) {
+        JsonNode n = root.get(field);
+        if (n == null || n.isNull()) return null;
+        if (!n.isTextual()) {
+            warnings.add("the AI answer gave " + field + " with an unexpected type, ignored");
+            return null;
+        }
+        String v = n.asText().trim().replaceAll("\\s+", " ");
+        return v.isEmpty() ? null : cap(v, max);
+    }
+
+    private static String digitsAndSpaces(JsonNode root, String field, int max, List<String> warnings) {
+        JsonNode n = root.get(field);
+        if (n == null || n.isNull()) return null;
+        if (!n.isTextual()) {
+            warnings.add("the AI answer gave " + field + " with an unexpected type, ignored");
+            return null;
+        }
+        String v = n.asText().trim().replaceAll("\\s+", " ");
+        if (v.isEmpty()) return null;
+        if (!v.matches("[0-9 ()+\\-.]{6,}")) {
+            warnings.add("the AI answer gave " + field + " that does not look like a MICR line, ignored");
+            return null;
+        }
+        return cap(v, max);
+    }
+
+    private static String chequeNo(JsonNode root, String field, List<String> warnings) {
+        JsonNode n = root.get(field);
+        if (n == null || n.isNull()) return null;
+        String v;
+        if (n.isTextual()) v = n.asText().trim();
+        else if (n.isIntegralNumber()) v = n.asText();
+        else {
+            warnings.add("the AI answer gave " + field + " with an unexpected type, ignored");
+            return null;
+        }
+        if (v.isEmpty()) return null;
+        if (!v.matches("\\d{1,20}")) {
+            warnings.add("the AI answer gave " + field + " that is not a check number, ignored");
+            return null;
+        }
+        return cap(v, MAX_CHEQUE);
+    }
 }
