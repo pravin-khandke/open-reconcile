@@ -150,4 +150,57 @@ public final class AiCheckParser {
         }
         return cap(v, MAX_CHEQUE);
     }
+
+    private static BigDecimal amount(JsonNode root, String field, List<String> warnings) {
+        JsonNode n = root.get(field);
+        if (n == null || n.isNull()) return null;
+        if (!n.isTextual() && !n.isNumber()) {
+            warnings.add("the AI answer gave " + field + " with an unexpected type, ignored");
+            return null;
+        }
+        String raw = n.asText().trim()
+                .replaceFirst("(?i)^(US\\$|USD|INR|Rs\\.?|₹|\\$)\\s*", "")
+                .replace(" ", "");
+        if (raw.isEmpty()) return null;
+        BigDecimal v;
+        try {
+            v = NumberDateParsing.parseAmount(raw);
+        } catch (RuntimeException e) {
+            warnings.add("the AI answer gave " + field + " that is not a valid number, ignored");
+            return null;
+        }
+        if (v.signum() <= 0) {
+            warnings.add("the AI answer gave a non-positive " + field + ", ignored");
+            return null;
+        }
+        if (v.stripTrailingZeros().scale() > 4) {
+            v = v.setScale(4, RoundingMode.HALF_UP);
+        }
+        if (v.precision() - v.scale() > MAX_AMOUNT_INTEGER_DIGITS) {
+            warnings.add("the AI answer gave an " + field + " that is too large, ignored");
+            return null;
+        }
+        return v;
+    }
+
+    private static LocalDate date(JsonNode root, String field, List<String> warnings) {
+        JsonNode n = root.get(field);
+        if (n == null || n.isNull()) return null;
+        if (!n.isTextual()) {
+            warnings.add("the AI answer gave " + field + " with an unexpected type, ignored");
+            return null;
+        }
+        String v = n.asText().trim();
+        if (v.isEmpty()) return null;
+        try {
+            return LocalDate.parse(v);
+        } catch (DateTimeException e) {
+            warnings.add("the AI answer gave a " + field + " that is not yyyy-MM-dd, ignored");
+            return null;
+        }
+    }
+
+    private static String cap(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max);
+    }
 }
