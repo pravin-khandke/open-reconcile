@@ -22,6 +22,9 @@ public enum SettingKey {
     INBOUND_POLL_SECONDS("30"),
     OCR_LANGUAGE("eng"),
     OCR_LOW_CONFIDENCE("0.70"),
+    OCR_ENGINE("TESSERACT"),
+    AI_AUDIT_ENABLED("false"),
+    AI_AUDIT_MAX_RECORDS("50"),
     RETENTION_DAYS("365");
 
     private static final Pattern INT = Pattern.compile("\\d{1,9}");
@@ -65,6 +68,11 @@ public enum SettingKey {
             case INBOUND_POLL_SECONDS -> intRange(value, 5, 3600, "an integer from 5 to 3600");
             case OCR_LANGUAGE -> OCR_LANG.matcher(value).matches()
                     ? null : "must look like eng or eng+hin (lowercase 3-letter codes)";
+            case OCR_ENGINE -> value.equals("TESSERACT") || value.equals("AI")
+                    ? null : "must be TESSERACT or AI";
+            case AI_AUDIT_ENABLED -> value.equals("true") || value.equals("false")
+                    ? null : "must be true or false";
+            case AI_AUDIT_MAX_RECORDS -> intRange(value, 1, 500, "an integer from 1 to 500");
             case RETENTION_DAYS -> intRange(value, 1, Integer.MAX_VALUE, "an integer of at least 1");
         };
     }
