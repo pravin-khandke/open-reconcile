@@ -44,6 +44,14 @@ services:
       # Set to "true" once the site is served over HTTPS (the cookie then gets the Secure flag). With "true" the
       # login does not work over plain HTTP, because browsers drop a Secure cookie there.
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      # Optional Spring AI settings. Leave AI_API_KEY unset to keep the local Tesseract OCR route and the
+      # deterministic audit only. Set AI_API_KEY (and AI_MODEL or AI_BASE_URL for another OpenAI compatible
+      # provider) to enable the AI OCR route and the AI match audit once an admin switches them on.
+      AI_API_KEY: ${AI_API_KEY:-not-configured}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com}
+      AI_TIMEOUT: ${AI_TIMEOUT:-60s}
+      AI_MAX_RETRIES: ${AI_MAX_RETRIES:-1}
     ports:
       # Only for direct API access during a trial. Remove this mapping in production so the API is reached
       # through the frontend service only.
