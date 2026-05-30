@@ -5,6 +5,19 @@ spring:
   http:
     converters:
       preferred-json-mapper: jackson2
+  # Spring AI is used for the optional AI OCR route and the optional AI match audit.
+  # The placeholder key lets the application start without AI: a request is refused
+  # with a clear "not configured" message until AI_API_KEY is set.
+  ai:
+    openai:
+      base-url: ${AI_BASE_URL:https://api.openai.com}
+      api-key: ${AI_API_KEY:not-configured}
+      timeout: ${AI_TIMEOUT:60s}
+      max-retries: ${AI_MAX_RETRIES:1}
+      chat:
+        options:
+          model: ${AI_MODEL:gpt-4o-mini}
+          temperature: 0
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/openreconcile}
     username: ${DB_USER:openreconcile}
@@ -35,6 +48,10 @@ openreconcile:
     password: ${ADMIN_PASSWORD:}
 
 app:
+  ai:
+    api-key: ${AI_API_KEY:}
+    base-url: ${AI_BASE_URL:https://api.openai.com}
+    model: ${AI_MODEL:gpt-4o-mini}
   storage:
     # Received uploads are kept here until RETENTION_DAYS has passed.
     dir: ${APP_STORAGE_DIR:/data/uploads}
