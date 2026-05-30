@@ -4,11 +4,14 @@ import com.openreconcile.admin.SettingKey;
 import com.openreconcile.admin.SettingsService;
 import com.openreconcile.ingest.ocr.CheckExtractor;
 import com.openreconcile.ingest.ocr.CheckFields;
+import com.openreconcile.ingest.ocr.CheckReadResult;
 import com.openreconcile.ingest.ocr.ExtractionHints;
+import com.openreconcile.ingest.ocr.OcrEngine;
 import com.openreconcile.ingest.ocr.OcrException;
-import com.openreconcile.ingest.ocr.OcrResult;
+import com.openreconcile.ingest.ocr.OcrRouter;
 import com.openreconcile.ingest.ocr.OcrService;
 import com.openreconcile.ingest.ocr.PageImages;
+import com.openreconcile.ingest.ocr.TesseractCheckEngine;
 import com.openreconcile.plugin.api.Direction;
 import com.openreconcile.plugin.api.FileSample;
 import com.openreconcile.plugin.api.FileTypePlugin;
@@ -42,15 +45,20 @@ import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
  * Built-in plugin that reads checks from scanned images and PDFs with OCR. One check per page: every page
  * of a PDF (rendered at 300 DPI, one page at a time) or the single image of an image file gives one payment.
  *
+ * <p>The page reader is chosen by the {@code OCR_ENGINE} setting through {@link OcrRouter}: the built-in
+ * Tesseract 5 route runs locally with no per page AI cost, while the AI route sends the page image to the
+ * configured Spring AI vision model. Both routes produce the same attributes ({@code ocr.engine},
+ * {@code ocr.confidence.<field>}, {@code ocr.low.<field>}, {@code ocr.page}, {@code ocr.micr}).
+ *
  * <p>Nothing here is trusted to be right. Every record goes through human review like any other import, and
- * every field carries its confidence in the record attributes ({@code ocr.confidence.<field>},
- * {@code ocr.low.<field>}, {@code ocr.page}, {@code ocr.micr}).
+ * every field carries its confidence in the record attributes.
  *
  * <p>A page whose amount or date cannot be read never fails the file and never gets a guessed value. It
  * becomes a record with direction UNKNOWN and {@code ocr.manual_entry=true} (amount 0.00 when the amount is
@@ -102,14 +110,19 @@ public class CheckOcrPlugin implements FileTypePlugin {
         }
     }
 
-    private final OcrService ocr;
-    private final CheckExtractor extractor;
+    private final OcrRouter router;
     private final SettingsService settings;
 
-    public CheckOcrPlugin(OcrService ocr, CheckExtractor extractor, SettingsService settings) {
-        this.ocr = ocr;
-        this.extractor = extractor;
+    @Autowired
+    public CheckOcrPlugin(OcrRouter router, SettingsService settings) {
+        this.router = router;
         this.settings = settings;
+    }
+
+    /** The local Tesseract route only, for tests that build the plugin without the AI route. */
+    CheckOcrPlugin(OcrService ocr, CheckExtractor extractor, SettingsService settings) {
+        this(new OcrRouter(settings, java.util.Map.<OcrEngine, com.openreconcile.ingest.ocr.CheckOcrEngine>of(
+                OcrEngine.TESSERACT, new TesseractCheckEngine(ocr, extractor))), settings);
     }
 
     @Override public String id() { return ID; }
@@ -139,8 +152,9 @@ public class CheckOcrPlugin implements FileTypePlugin {
 
     @Override
     public ParseResult parse(InputStream in, ParseContext ctx) throws ParseException {
-        String reason = ocr.unavailableReason();
+        String reason = router.unavailableReason();
         if (reason != null) throw new ParseException("OCR engine not available: " + reason);
+        String engine = router.selected().name();
         byte[] bytes;
         try {
             bytes = in.readAllBytes();
@@ -154,7 +168,7 @@ public class CheckOcrPlugin implements FileTypePlugin {
         List<String> warnings = new ArrayList<>();
         Run run = new Run(fileBudgetMillis);
         if (isPdf(bytes)) {
-            readPdf(bytes, hints, payments, warnings, run);
+            readPdf(bytes, hints, payments, warnings, run, engine);
         } else {
             BufferedImage img;
             try {
@@ -162,13 +176,13 @@ public class CheckOcrPlugin implements FileTypePlugin {
             } catch (OcrException e) {
                 throw new ParseException(e.getMessage(), 0, e);
             }
-            payments.add(readPage(img, 1, hints, warnings, run));
+            payments.add(readPage(img, 1, hints, warnings, run, engine));
         }
         return new ParseResult(payments, null, null, warnings);
     }
 
     private void readPdf(byte[] bytes, ExtractionHints hints, List<PaymentRecord> payments, List<String> warnings,
-                         Run run) throws ParseException {
+                         Run run, String engine) throws ParseException {
         try (PDDocument doc = Loader.loadPDF(bytes, "", null, null, IOUtils.createTempFileOnlyStreamCache())) {
             if (doc.isEncrypted()) throw new ParseException("the PDF is encrypted, remove the protection and upload it again");
             int pages = doc.getNumberOfPages();
@@ -181,7 +195,7 @@ public class CheckOcrPlugin implements FileTypePlugin {
             for (int i = 0; i < pages; i++) {
                 int pageNo = i + 1;
                 BufferedImage img = renderPage(doc, renderer, i, pageNo, RENDER_DPI, ImageType.GRAY);
-                payments.add(readPage(img, pageNo, hints, warnings, run));
+                payments.add(readPage(img, pageNo, hints, warnings, run, engine));
                 img.flush();   // never hold more than one rendered page
             }
         } catch (InvalidPasswordException e) {
@@ -242,15 +256,15 @@ public class CheckOcrPlugin implements FileTypePlugin {
         }
     }
 
-    private PaymentRecord readPage(BufferedImage img, int pageNo, ExtractionHints hints, List<String> warnings, Run run)
-            throws ParseException {
+    private PaymentRecord readPage(BufferedImage img, int pageNo, ExtractionHints hints, List<String> warnings, Run run,
+                                   String engine) throws ParseException {
         if (System.nanoTime() > run.deadlineNanos) {
             throw new ParseException("the OCR time budget of " + Math.max(1, run.budgetMillis / 60_000)
                     + " minutes ran out at page " + pageNo + ", the file was not imported");
         }
-        OcrResult result;
+        CheckReadResult result;
         try {
-            result = ocr.recognize(img);
+            result = router.read(img, hints);
             run.consecutiveTimeouts = 0;
         } catch (OcrException e) {
             if (e.getMessage() != null && e.getMessage().startsWith("OCR engine not available")) {
@@ -262,16 +276,17 @@ public class CheckOcrPlugin implements FileTypePlugin {
             }
             if (!e.isTimeout()) run.consecutiveTimeouts = 0;
             warnings.add("page " + pageNo + ": " + e.getMessage() + ", enter the check by hand");
-            result = OcrResult.empty();
+            result = new CheckReadResult(new CheckFields(null, null, null, null, null, Map.of(),
+                    new TreeSet<>(List.of("payer", "amount", "date", "chequeNo", "micr")), List.of()), null);
         }
-        CheckFields f = extractor.extract(result, hints);
-        String memo = extractor.memo(result);
-        return toRecord(f, memo, pageNo, hints, warnings);
+        return toRecord(result.fields(), result.memo(), pageNo, hints, warnings, engine);
     }
 
-    private PaymentRecord toRecord(CheckFields f, String memo, int pageNo, ExtractionHints hints, List<String> warnings) {
+    private PaymentRecord toRecord(CheckFields f, String memo, int pageNo, ExtractionHints hints, List<String> warnings,
+                                   String engine) {
         Map<String, String> attrs = new LinkedHashMap<>();
         attrs.put("ocr.page", String.valueOf(pageNo));
+        attrs.put("ocr.engine", engine);
         for (Map.Entry<String, Double> e : new java.util.TreeMap<>(f.fieldConfidence()).entrySet()) {
             attrs.put("ocr.confidence." + e.getKey(), BigDecimal.valueOf(e.getValue()).setScale(4, RoundingMode.HALF_UP).toPlainString());
         }
