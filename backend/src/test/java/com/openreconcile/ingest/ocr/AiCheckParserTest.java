@@ -57,4 +57,53 @@ class AiCheckParserTest {
         assertThat(r.fields().lowConfidenceFields()).contains("amount");
         assertThat(r.fields().fieldConfidence()).containsEntry("amount", 0.55);
     }
+
+    @Test
+    void a_present_field_without_confidence_is_treated_as_low_and_warned() throws Exception {
+        CheckReadResult r = AiCheckParser.parse("{\"amount\":\"10.00\",\"confidence\":{}}", USD);
+        assertThat(r.fields().fieldConfidence()).containsEntry("amount", 0.5);
+        assertThat(r.fields().lowConfidenceFields()).contains("amount");
+        assertThat(r.fields().warnings()).anyMatch(w -> w.contains("no confidence for amount"));
+    }
+
+    @Test
+    void confidence_is_clamped_to_zero_and_one() throws Exception {
+        CheckReadResult r = AiCheckParser.parse("{\"amount\":\"10.00\",\"confidence\":{\"amount\":5}}", USD);
+        assertThat(r.fields().fieldConfidence()).containsEntry("amount", 1.0);
+    }
+
+    @Test
+    void impossible_date_becomes_missing_and_warned() throws Exception {
+        CheckReadResult r = AiCheckParser.parse("{\"date\":\"2025-02-31\",\"confidence\":{\"date\":0.9}}", USD);
+        assertThat(r.fields().date()).isNull();
+        assertThat(r.fields().lowConfidenceFields()).contains("date");
+        assertThat(r.fields().warnings()).anyMatch(w -> w.contains("not yyyy-MM-dd"));
+    }
+
+    @Test
+    void non_iso_date_is_not_guessed() throws Exception {
+        CheckReadResult r = AiCheckParser.parse("{\"date\":\"28/09/2025\"}", USD);
+        assertThat(r.fields().date()).isNull();
+    }
+
+    @Test
+    void non_positive_amount_is_ignored() throws Exception {
+        CheckReadResult r = AiCheckParser.parse("{\"amount\":\"-5.00\"}", USD);
+        assertThat(r.fields().amount()).isNull();
+        assertThat(r.fields().warnings()).anyMatch(w -> w.contains("non-positive amount"));
+        assertThat(AiCheckParser.parse("{\"amount\":\"0\"}", USD).fields().amount()).isNull();
+    }
+
+    @Test
+    void amount_with_indian_grouping_is_parsed() throws Exception {
+        CheckReadResult r = AiCheckParser.parse("{\"amount\":\"1,25,000.50\"}", new ExtractionHints("INR", 0.7));
+        assertThat(r.fields().amount()).isEqualByComparingTo(new BigDecimal("125000.50"));
+    }
+
+    @Test
+    void invalid_check_number_is_ignored() throws Exception {
+        CheckReadResult r = AiCheckParser.parse("{\"chequeNo\":\"CHK-ABC\"}", USD);
+        assertThat(r.fields().chequeNo()).isNull();
+        assertThat(r.fields().warnings()).anyMatch(w -> w.contains("not a check number"));
+    }
 }
