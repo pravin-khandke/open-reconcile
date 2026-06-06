@@ -106,4 +106,37 @@ class AiCheckParserTest {
         assertThat(r.fields().chequeNo()).isNull();
         assertThat(r.fields().warnings()).anyMatch(w -> w.contains("not a check number"));
     }
+
+    @Test
+    void numeric_check_number_is_accepted() throws Exception {
+        CheckReadResult r = AiCheckParser.parse("{\"chequeNo\":5521}", USD);
+        assertThat(r.fields().chequeNo()).isEqualTo("5521");
+    }
+
+    @Test
+    void non_json_answer_is_rejected() {
+        assertThatThrownBy(() -> AiCheckParser.parse("not json at all", USD)).isInstanceOf(OcrException.class);
+        assertThatThrownBy(() -> AiCheckParser.parse("", USD)).isInstanceOf(OcrException.class);
+        assertThatThrownBy(() -> AiCheckParser.parse(null, USD)).isInstanceOf(OcrException.class);
+        assertThatThrownBy(() -> AiCheckParser.parse("{\"amount\":", USD)).isInstanceOf(OcrException.class);
+    }
+
+    @Test
+    void model_warnings_are_cleaned_and_capped() throws Exception {
+        String json = "{\"amount\":\"10.00\",\"confidence\":{\"amount\":0.9},\"warnings\":[\"line one\\nline two\","
+                + "\"\\n\\n\",\"" + "x".repeat(400) + "\"]}";
+        CheckReadResult r = AiCheckParser.parse(json, USD);
+        assertThat(r.fields().warnings()).anyMatch(w -> w.equals("line one line two"));
+        assertThat(r.fields().warnings()).allMatch(w -> w.length() <= 300);
+        assertThat(r.fields().warnings()).anyMatch(w -> w.length() == 300);
+    }
+
+    @Test
+    void wrong_types_are_ignored_with_a_warning() throws Exception {
+        CheckReadResult r = AiCheckParser.parse("{\"amount\":{\"value\":1},\"payer\":42,\"micr\":\"abc\"}", USD);
+        assertThat(r.fields().amount()).isNull();
+        assertThat(r.fields().payer()).isNull();
+        assertThat(r.fields().micr()).isNull();
+        assertThat(r.fields().warnings()).anyMatch(w -> w.contains("unexpected type"));
+    }
 }
