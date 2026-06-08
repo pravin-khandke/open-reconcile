@@ -33,4 +33,5 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest
 class CheckOcrPluginAiRouteTest extends IngestTestBase {
+    @Autowired CheckOcrPlugin plugin;
 }
