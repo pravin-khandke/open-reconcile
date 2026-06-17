@@ -33,6 +33,9 @@ public abstract class IngestTestBase extends AbstractPostgresTest {
                 SettingKey.DEFAULT_CURRENCY.name(), SettingKey.DEFAULT_CURRENCY.defaultValue(),
                 SettingKey.INBOUND_PATH.name(), SettingKey.INBOUND_PATH.defaultValue(),
                 SettingKey.INBOUND_POLL_SECONDS.name(), SettingKey.INBOUND_POLL_SECONDS.defaultValue(),
+                SettingKey.OCR_ENGINE.name(), SettingKey.OCR_ENGINE.defaultValue(),
+                SettingKey.AI_AUDIT_ENABLED.name(), SettingKey.AI_AUDIT_ENABLED.defaultValue(),
+                SettingKey.AI_AUDIT_MAX_RECORDS.name(), SettingKey.AI_AUDIT_MAX_RECORDS.defaultValue(),
                 SettingKey.RETENTION_DAYS.name(), SettingKey.RETENTION_DAYS.defaultValue()), "test");
     }
 }
