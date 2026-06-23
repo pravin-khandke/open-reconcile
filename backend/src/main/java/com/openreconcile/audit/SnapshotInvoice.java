@@ -22,4 +22,29 @@ public record SnapshotInvoice(long id,
                 decimal(n, "amount"), text(n, "currency"), date(n, "issueDate"), date(n, "dueDate"),
                 decimal(n, "remaining"));
     }
+
+    private static String text(JsonNode n, String field) {
+        JsonNode v = n.get(field);
+        return v == null || v.isNull() ? null : v.asText();
+    }
+
+    private static BigDecimal decimal(JsonNode n, String field) {
+        String t = text(n, field);
+        if (t == null || t.isBlank()) return null;
+        try {
+            return new BigDecimal(t);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static LocalDate date(JsonNode n, String field) {
+        String t = text(n, field);
+        if (t == null || t.isBlank()) return null;
+        try {
+            return LocalDate.parse(t);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
 }
