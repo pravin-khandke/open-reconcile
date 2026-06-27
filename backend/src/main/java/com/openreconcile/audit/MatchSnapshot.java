@@ -35,4 +35,25 @@ public record MatchSnapshot(long historyId,
                             String actor,
                             String source,
                             Instant occurredAt) {
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    public MatchSnapshot {
+        payments = payments == null ? List.of() : List.copyOf(payments);
+        invoices = invoices == null ? List.of() : List.copyOf(invoices);
+        allocations = allocations == null ? List.of() : List.copyOf(allocations);
+        extras = extras == null || !extras.isObject() ? JsonNodeFactory.instance.objectNode() : extras;
+        settings = settings == null ? SnapshotSettings.defaults() : settings;
+    }
+
+    /** Parses a stored payload. Returns empty when the text is not a JSON object. */
+    public static Optional<MatchSnapshot> fromPayload(long historyId, String payloadJson) {
+        if (payloadJson == null || payloadJson.isBlank()) return Optional.empty();
+        try {
+            JsonNode root = JSON.readTree(payloadJson);
+            if (root == null || !root.isObject()) return Optional.empty();
+            return Optional.of(fromJson(historyId, root));
+        } catch (Exception e) {
+            return Optional.empty();
+        }
+    }
 }
