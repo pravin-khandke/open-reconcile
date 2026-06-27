@@ -56,4 +56,44 @@ public record MatchSnapshot(long historyId,
             return Optional.empty();
         }
     }
+
+    public static MatchSnapshot fromJson(long historyId, JsonNode root) {
+        List<SnapshotPayment> payments = new ArrayList<>();
+        for (JsonNode p : root.path("payments")) payments.add(SnapshotPayment.from(p));
+        List<SnapshotInvoice> invoices = new ArrayList<>();
+        for (JsonNode i : root.path("invoices")) invoices.add(SnapshotInvoice.from(i));
+        List<SnapshotAllocation> allocations = new ArrayList<>();
+        for (JsonNode a : root.path("allocations")) allocations.add(SnapshotAllocation.from(a));
+        SnapshotSettings settings = settings(root.path("settings"));
+        Instant occurredAt = null;
+        String at = text(root, "occurredAt");
+        if (at != null) {
+            try {
+                occurredAt = Instant.parse(at);
+            } catch (RuntimeException ignored) {
+                occurredAt = null;
+            }
+        }
+        return new MatchSnapshot(historyId, proposalId(root), text(root, "event"), text(root, "matchCase"),
+                decimal(root, "confidence"), decimal(root, "difference"),
+                root.path("warning").asBoolean(false), root.path("edited").asBoolean(false),
+                root.path("contested").asBoolean(false), text(root, "evidence"), payments, invoices, allocations,
+                root.path("extras"), settings, text(root, "actor"), text(root, "source"), occurredAt);
+    }
+
+    public boolean isApproved() {
+        return "APPROVED".equals(event) || "EXPORTED".equals(event);
+    }
+
+    public Optional<SnapshotPayment> payment(long id) {
+        return payments.stream().filter(p -> p.id() == id).findFirst();
+    }
+
+    public Optional<SnapshotInvoice> invoice(long id) {
+        return invoices.stream().filter(i -> i.id() == id).findFirst();
+    }
+
+    public boolean confirmedOverpayment() {
+        return extras.path("confirmedOverpayment").asBoolean(false);
+    }
 }
