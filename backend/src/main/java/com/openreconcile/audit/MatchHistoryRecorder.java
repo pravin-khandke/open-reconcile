@@ -32,4 +32,5 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class MatchHistoryRecorder {
+    private static final ObjectMapper JSON = new ObjectMapper();
 }
