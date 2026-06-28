@@ -96,4 +96,56 @@ public record MatchSnapshot(long historyId,
     public boolean confirmedOverpayment() {
         return extras.path("confirmedOverpayment").asBoolean(false);
     }
+
+    public boolean confirmedUnderpayment() {
+        return extras.path("confirmedUnderpayment").asBoolean(false);
+    }
+
+    public boolean acknowledgedLowConfidence() {
+        return extras.path("acknowledgedLowConfidence").asBoolean(false);
+    }
+
+    public Map<String, Object> extrasMap() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        extras.fields().forEachRemaining(e -> out.put(e.getKey(), JSON.convertValue(e.getValue(), Object.class)));
+        return out;
+    }
+
+    private static Long proposalId(JsonNode root) {
+        JsonNode n = root.get("proposalId");
+        return n == null || n.isNull() ? null : n.asLong();
+    }
+
+    private static SnapshotSettings settings(JsonNode n) {
+        if (n == null || !n.isObject()) return SnapshotSettings.defaults();
+        return new SnapshotSettings(decimal(n, "amountTolerance"),
+                n.path("dateWindowDays").asInt(30), n.path("maxSplitInvoices").asInt(6),
+                decimal(n, "confidenceLow"), decimal(n, "confidenceHigh"), decimal(n, "ocrLowConfidence"));
+    }
+
+    private static String text(JsonNode n, String field) {
+        JsonNode v = n.get(field);
+        return v == null || v.isNull() ? null : v.asText();
+    }
+
+    private static BigDecimal decimal(JsonNode n, String field) {
+        String t = text(n, field);
+        if (t == null || t.isBlank()) return null;
+        try {
+            return new BigDecimal(t);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** Serializes an extras map to a JSON object node, dropping null values. Used by the recorder. */
+    public static ObjectNode toExtrasNode(Map<String, Object> extras) {
+        ObjectNode node = JSON.createObjectNode();
+        if (extras == null) return node;
+        for (Map.Entry<String, Object> e : extras.entrySet()) {
+            if (e.getValue() == null) continue;
+            node.set(e.getKey(), JSON.valueToTree(e.getValue()));
+        }
+        return node;
+    }
 }
