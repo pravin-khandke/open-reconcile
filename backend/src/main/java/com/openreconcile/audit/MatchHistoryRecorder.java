@@ -94,4 +94,63 @@ public class MatchHistoryRecorder {
         proposal.put("evidence", "");
         return insert(null, proposal, payments, invoices, allocations, event, actor, source, extras);
     }
+
+    private long insert(Long proposalId, Map<String, Object> proposal, List<Map<String, Object>> payments,
+                        List<Map<String, Object>> invoices, List<Map<String, Object>> allocations, MatchEvent event,
+                        String actor, String source, Map<String, Object> extras) {
+        Instant now = Instant.now();
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("event", event.name());
+        root.put("proposalId", proposalId);
+        root.put("matchCase", proposal.get("matchCase"));
+        root.put("confidence", plain(proposal.get("confidence")));
+        root.put("difference", plain(proposal.get("difference")));
+        root.put("warning", proposal.get("warning"));
+        root.put("edited", proposal.get("edited"));
+        root.put("contested", proposal.get("contested"));
+        root.put("evidence", proposal.get("evidence"));
+        root.put("confirmedAt", proposal.get("confirmedAt"));
+        root.put("confirmedBy", proposal.get("confirmedBy"));
+        root.put("payments", payments);
+        root.put("invoices", invoices);
+        root.put("allocations", allocations);
+        root.put("extras", MatchSnapshot.toExtrasNode(extras));
+        root.put("settings", currentSettings());
+        root.put("actor", actor);
+        root.put("source", source);
+        root.put("occurredAt", now.toString());
+        String payload;
+        try {
+            payload = JSON.writeValueAsString(root);
+        } catch (Exception e) {
+            throw new IllegalStateException("match history snapshot could not be written", e);
+        }
+        BigDecimal totalPayment = BigDecimal.ZERO;
+        for (Map<String, Object> p : payments) {
+            Object a = p.get("amount");
+            if (a instanceof String s) totalPayment = totalPayment.add(new BigDecimal(s));
+        }
+        BigDecimal totalAllocated = BigDecimal.ZERO;
+        for (Map<String, Object> a : allocations) {
+            Object v = a.get("amount");
+            if (v instanceof String s) totalAllocated = totalAllocated.add(new BigDecimal(s));
+        }
+        String currency = payments.isEmpty() ? null : (String) payments.get(0).get("currency");
+        BigDecimal confidence = proposal.get("confidence") == null ? null
+                : ((BigDecimal) proposal.get("confidence")).setScale(4, RoundingMode.HALF_EVEN);
+        BigDecimal difference = (BigDecimal) proposal.get("difference");
+        Long id = jdbc.queryForObject("INSERT INTO match_history(proposal_id, event, match_case, confidence, difference,"
+                        + " total_payment, total_allocated, currency, actor, source, occurred_at, payload)"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb) RETURNING id", Long.class,
+                proposalId, event.name(), proposal.get("matchCase"), confidence, difference, totalPayment, totalAllocated,
+                currency, actor, source, java.sql.Timestamp.from(now), payload);
+        if (id == null) throw new IllegalStateException("match history was not written");
+        for (Map<String, Object> p : payments) {
+            jdbc.update("INSERT INTO match_history_payment(history_id, payment_id) VALUES (?, ?)", id, ((Number) p.get("id")).longValue());
+        }
+        for (Map<String, Object> i : invoices) {
+            jdbc.update("INSERT INTO match_history_invoice(history_id, invoice_id) VALUES (?, ?)", id, ((Number) i.get("id")).longValue());
+        }
+        return id;
+    }
 }
