@@ -153,4 +153,44 @@ public class MatchHistoryRecorder {
         }
         return id;
     }
+
+    private Map<String, Object> currentSettings() {
+        Map<String, Object> s = new LinkedHashMap<>();
+        s.put("amountTolerance", settings.get(SettingKey.AMOUNT_TOLERANCE));
+        s.put("dateWindowDays", settings.get(SettingKey.DATE_WINDOW_DAYS));
+        s.put("maxSplitInvoices", settings.get(SettingKey.MAX_SPLIT_INVOICES));
+        s.put("confidenceLow", settings.get(SettingKey.CONFIDENCE_LOW));
+        s.put("confidenceHigh", settings.get(SettingKey.CONFIDENCE_HIGH));
+        s.put("ocrLowConfidence", settings.get(SettingKey.OCR_LOW_CONFIDENCE));
+        return s;
+    }
+
+    private List<Map<String, Object>> invoices(Set<Long> ids) {
+        if (ids.isEmpty()) return List.of();
+        return jdbc.query(con -> {
+            PreparedStatement ps = con.prepareStatement("SELECT i.id, i.customer_id, c.external_ref, c.name AS customer_name,"
+                    + " i.number, i.amount, i.currency, i.issue_date, i.due_date, i.remaining"
+                    + " FROM invoice i JOIN customer c ON c.id = i.customer_id"
+                    + " WHERE i.id = ANY(?) ORDER BY i.id");
+            Array arr = con.createArrayOf("bigint", ids.toArray(new Long[0]));
+            ps.setArray(1, arr);
+            return ps;
+        }, (rs, n) -> invoiceMap(rs));
+    }
+
+    private static Map<String, Object> proposalMap(ResultSet rs) throws SQLException {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", rs.getLong("id"));
+        m.put("matchCase", rs.getString("match_case"));
+        m.put("difference", rs.getBigDecimal("difference"));
+        m.put("confidence", rs.getBigDecimal("confidence"));
+        m.put("warning", rs.getBoolean("warning"));
+        m.put("edited", rs.getBoolean("edited"));
+        m.put("contested", rs.getBoolean("contested"));
+        m.put("evidence", rs.getString("evidence"));
+        java.sql.Timestamp confirmedAt = rs.getTimestamp("confirmed_at");
+        m.put("confirmedAt", confirmedAt == null ? null : confirmedAt.toInstant().toString());
+        m.put("confirmedBy", rs.getString("confirmed_by"));
+        return m;
+    }
 }
