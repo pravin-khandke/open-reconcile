@@ -193,4 +193,65 @@ public class MatchHistoryRecorder {
         m.put("confirmedBy", rs.getString("confirmed_by"));
         return m;
     }
+
+    private static Map<String, Object> paymentMap(ResultSet rs) throws SQLException {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", rs.getLong("id"));
+        m.put("source", rs.getString("source"));
+        m.put("amount", plain(rs.getBigDecimal("amount")));
+        m.put("currency", rs.getString("currency"));
+        m.put("date", String.valueOf(rs.getObject("date", java.time.LocalDate.class)));
+        m.put("reference", rs.getString("reference"));
+        m.put("utr", rs.getString("utr"));
+        m.put("chequeNo", rs.getString("cheque_no"));
+        m.put("payer", rs.getString("payer"));
+        m.put("narration", rs.getString("narration"));
+        m.put("status", rs.getString("status"));
+        m.put("returnEntry", rs.getBoolean("return_entry"));
+        m.put("proposable", rs.getBoolean("proposable"));
+        m.put("needsManualEntry", rs.getBoolean("needs_manual_entry"));
+        String ocr = rs.getString("ocr_confidence");
+        if (ocr == null) {
+            m.put("ocrConfidence", null);
+        } else {
+            try {
+                JsonNode node = JSON.readTree(ocr);
+                m.put("ocrConfidence", node);
+            } catch (Exception e) {
+                m.put("ocrConfidence", ocr);
+            }
+        }
+        m.put("approvedBy", rs.getString("approved_by"));
+        return m;
+    }
+
+    private static Map<String, Object> invoiceMap(ResultSet rs) throws SQLException {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", rs.getLong("id"));
+        m.put("customerId", rs.getLong("customer_id"));
+        m.put("customerExternalRef", rs.getString("external_ref"));
+        m.put("customerName", rs.getString("customer_name"));
+        m.put("number", rs.getString("number"));
+        m.put("amount", plain(rs.getBigDecimal("amount")));
+        m.put("currency", rs.getString("currency"));
+        m.put("issueDate", String.valueOf(rs.getObject("issue_date", java.time.LocalDate.class)));
+        m.put("dueDate", String.valueOf(rs.getObject("due_date", java.time.LocalDate.class)));
+        m.put("remaining", plain(rs.getBigDecimal("remaining")));
+        return m;
+    }
+
+    private static Map<String, Object> allocationMap(ResultSet rs) throws SQLException {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("paymentId", rs.getLong("payment_id"));
+        m.put("invoiceId", rs.getLong("invoice_id"));
+        m.put("amount", plain(rs.getBigDecimal("amount")));
+        m.put("status", rs.getString("status"));
+        return m;
+    }
+
+    private static String plain(Object value) {
+        if (value == null) return null;
+        if (value instanceof BigDecimal b) return b.toPlainString();
+        return value.toString();
+    }
 }
