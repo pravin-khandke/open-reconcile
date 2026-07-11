@@ -65,4 +65,47 @@ public class MatchHistoryService {
         fillIds(rows);
         return new HistoryPage(rows, p, s, totalElements, totalPages);
     }
+
+    @Transactional(readOnly = true)
+    public HistoryDetail get(long id) {
+        List<Map<String, Object>> rows = jdbc.query(
+                "SELECT id, proposal_id, event, match_case, confidence, difference, total_payment, total_allocated,"
+                        + " currency, actor, source, occurred_at, payload::text AS payload FROM match_history WHERE id = ?",
+                (rs, n) -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("view", mapRow(rs));
+                    m.put("payload", rs.getString("payload"));
+                    return m;
+                }, id);
+        if (rows.isEmpty()) throw AuditException.notFound("match history row " + id + " not found");
+        List<HistoryView> one = new ArrayList<>();
+        one.add((HistoryView) rows.get(0).get("view"));
+        fillIds(one);
+        JsonNode payload;
+        try {
+            payload = JSON.readTree((String) rows.get(0).get("payload"));
+        } catch (Exception e) {
+            throw new IllegalStateException("stored match history payload is not valid JSON", e);
+        }
+        return new HistoryDetail(one.get(0), payload);
+    }
+
+    private static boolean isKnownEvent(String value) {
+        try {
+            MatchEvent.valueOf(value);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static HistoryView mapRow(ResultSet rs) throws SQLException {
+        Timestamp at = rs.getTimestamp("occurred_at");
+        return new HistoryView(rs.getLong("id"),
+                rs.getObject("proposal_id") == null ? null : rs.getLong("proposal_id"),
+                rs.getString("event"), rs.getString("match_case"), rs.getBigDecimal("confidence"),
+                rs.getBigDecimal("difference"), rs.getBigDecimal("total_payment"), rs.getBigDecimal("total_allocated"),
+                rs.getString("currency"), rs.getString("actor"), rs.getString("source"),
+                at == null ? null : at.toInstant(), List.of(), List.of());
+    }
 }
