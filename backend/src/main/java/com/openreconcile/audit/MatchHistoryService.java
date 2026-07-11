@@ -108,4 +108,30 @@ public class MatchHistoryService {
                 rs.getString("currency"), rs.getString("actor"), rs.getString("source"),
                 at == null ? null : at.toInstant(), List.of(), List.of());
     }
+
+    private void fillIds(List<HistoryView> rows) {
+        if (rows.isEmpty()) return;
+        Map<Long, List<Long>> payments = new LinkedHashMap<>();
+        Map<Long, List<Long>> invoices = new LinkedHashMap<>();
+        StringBuilder in = new StringBuilder();
+        for (int i = 0; i < rows.size(); i++) {
+            if (i > 0) in.append(',');
+            in.append('?');
+        }
+        Object[] ids = rows.stream().map(HistoryView::id).toArray();
+        org.springframework.jdbc.core.RowCallbackHandler payRows = rs ->
+                payments.computeIfAbsent(rs.getLong(1), k -> new ArrayList<>()).add(rs.getLong(2));
+        org.springframework.jdbc.core.RowCallbackHandler invRows = rs ->
+                invoices.computeIfAbsent(rs.getLong(1), k -> new ArrayList<>()).add(rs.getLong(2));
+        jdbc.query("SELECT history_id, payment_id FROM match_history_payment WHERE history_id IN (" + in
+                + ") ORDER BY history_id, payment_id", payRows, ids);
+        jdbc.query("SELECT history_id, invoice_id FROM match_history_invoice WHERE history_id IN (" + in
+                + ") ORDER BY history_id, invoice_id", invRows, ids);
+        for (int i = 0; i < rows.size(); i++) {
+            HistoryView r = rows.get(i);
+            rows.set(i, new HistoryView(r.id(), r.proposalId(), r.event(), r.matchCase(), r.confidence(), r.difference(),
+                    r.totalPayment(), r.totalAllocated(), r.currency(), r.actor(), r.source(), r.occurredAt(),
+                    payments.getOrDefault(r.id(), List.of()), invoices.getOrDefault(r.id(), List.of())));
+        }
+    }
 }
