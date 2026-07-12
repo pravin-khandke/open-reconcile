@@ -1,5 +1,7 @@
 package com.openreconcile.matching;
 
+import com.openreconcile.audit.MatchEvent;
+import com.openreconcile.audit.MatchHistoryRecorder;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
@@ -73,10 +75,12 @@ public class ProposalStore {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
+    private final MatchHistoryRecorder history;
 
-    public ProposalStore(JdbcTemplate jdbc, TransactionTemplate tx) {
+    public ProposalStore(JdbcTemplate jdbc, TransactionTemplate tx, MatchHistoryRecorder history) {
         this.jdbc = jdbc;
         this.tx = tx;
+        this.history = history;
     }
 
     /** Saves the proposal and sets its payments to PROPOSED. Returns the proposal id. */
@@ -121,6 +125,7 @@ public class ProposalStore {
         }
         jdbc.update("UPDATE proposal SET fingerprint = ? WHERE id = ?", fingerprints(List.of(id)).get(id), id);
         refreshContested(perInvoice.keySet());
+        history.record(id, MatchEvent.PROPOSED, "system", "MATCHING_JOB", Map.of());
         return id;
     }
 
@@ -170,6 +175,7 @@ public class ProposalStore {
             return false;
         }
         List<Long> invoiceIds = jdbc.queryForList("SELECT DISTINCT invoice_id FROM allocation WHERE proposal_id = ?", Long.class, proposalId);
+        history.record(proposalId, MatchEvent.EXPIRED, "system", "MATCHING_JOB", Map.of("reason", "stale fingerprint"));
         jdbc.update("DELETE FROM allocation WHERE proposal_id = ? AND status = 'PROPOSED'", proposalId);
         int deleted = jdbc.update("DELETE FROM proposal WHERE id = ? AND NOT edited"
                 + " AND NOT EXISTS (SELECT 1 FROM allocation WHERE proposal_id = ?)", proposalId, proposalId);
