@@ -1,5 +1,7 @@
 package com.openreconcile.review;
 
+import com.openreconcile.audit.MatchEvent;
+import com.openreconcile.audit.MatchHistoryRecorder;
 import com.openreconcile.domain.Invoice;
 import com.openreconcile.domain.Payment;
 import com.openreconcile.domain.PaymentSource;
@@ -41,12 +43,15 @@ class ReviewLinks {
     private final ReviewData data;
     private final MatchClassifier classifier;
     private final ProposalStore store;
+    private final MatchHistoryRecorder history;
 
-    ReviewLinks(JdbcTemplate jdbc, ReviewData data, MatchClassifier classifier, ProposalStore store) {
+    ReviewLinks(JdbcTemplate jdbc, ReviewData data, MatchClassifier classifier, ProposalStore store,
+                MatchHistoryRecorder history) {
         this.jdbc = jdbc;
         this.data = data;
         this.classifier = classifier;
         this.store = store;
+        this.history = history;
     }
 
     private static ReviewException sharedRefusal() {
@@ -129,6 +134,14 @@ class ReviewLinks {
         d.put("matchCase", ReviewData.change(oldCase, newCase));
         d.put("status", ReviewData.change(p.status(), "PROPOSED"));
         data.audit(actor, "REVIEW_LINK", id, d);
+        Map<String, Object> extras = new LinkedHashMap<>();
+        extras.put("action", created ? "created" : "updated");
+        extras.put("invoiceId", r.invoiceId());
+        extras.put("invoiceNumber", inv.number());
+        extras.put("amount", amount.toPlainString());
+        if (oldAmount != null) extras.put("previousAmount", oldAmount.toPlainString());
+        extras.put("matchCase", newCase);
+        history.record(proposalId, MatchEvent.LINKED, actor, "REVIEWER", extras);
     }
 
     void unlink(long id, long invoiceId, Long version, String actor) {
@@ -151,7 +164,14 @@ class ReviewLinks {
         String newStatus;
         List<Long> touched = new ArrayList<>(existing.keySet());
         touched.add(invoiceId);
+        Map<String, Object> extras = new LinkedHashMap<>();
+        extras.put("invoiceId", invoiceId);
+        InvoiceRow inv = invoices.get(invoiceId);
+        extras.put("invoiceNumber", inv == null ? null : inv.number());
+        extras.put("amount", removed.toPlainString());
         if (existing.isEmpty()) {
+            extras.put("result", "payment sent back to NEW");
+            history.record(g.proposalId(), MatchEvent.UNLINKED, actor, "REVIEWER", extras);
             data.dropProposal(g.proposalId(), List.of(id));
             newCase = null;
             newStatus = "NEW";
@@ -160,11 +180,12 @@ class ReviewLinks {
             jdbc.update("UPDATE proposal SET edited = true WHERE id = ?", g.proposalId());
             store.refreshFingerprint(g.proposalId());
             newStatus = "PROPOSED";
+            extras.put("matchCase", newCase);
+            history.record(g.proposalId(), MatchEvent.UNLINKED, actor, "REVIEWER", extras);
         }
         jdbc.update("UPDATE payment SET version = version + 1 WHERE id = ?", id);
         store.refreshContested(touched);
 
-        InvoiceRow inv = invoices.get(invoiceId);
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("invoiceId", invoiceId);
         d.put("invoiceNumber", inv == null ? null : inv.number());
