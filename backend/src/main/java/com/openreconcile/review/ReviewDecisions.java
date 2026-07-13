@@ -2,6 +2,8 @@ package com.openreconcile.review;
 
 import com.openreconcile.admin.SettingKey;
 import com.openreconcile.admin.SettingsService;
+import com.openreconcile.audit.MatchEvent;
+import com.openreconcile.audit.MatchHistoryRecorder;
 import com.openreconcile.matching.ProposalStore;
 import com.openreconcile.review.ReviewData.Group;
 import com.openreconcile.review.ReviewData.InvoiceRow;
@@ -41,12 +43,15 @@ class ReviewDecisions {
     private final ReviewData data;
     private final SettingsService settings;
     private final ProposalStore store;
+    private final MatchHistoryRecorder history;
 
-    ReviewDecisions(JdbcTemplate jdbc, ReviewData data, SettingsService settings, ProposalStore store) {
+    ReviewDecisions(JdbcTemplate jdbc, ReviewData data, SettingsService settings, ProposalStore store,
+                    MatchHistoryRecorder history) {
         this.jdbc = jdbc;
         this.data = data;
         this.settings = settings;
         this.store = store;
+        this.history = history;
     }
 
     private record Alloc(long paymentId, long invoiceId, BigDecimal amount) {}
@@ -166,6 +171,15 @@ class ReviewDecisions {
                 + " evidence = regexp_replace(evidence, '(^|\\n)contested: [^\\n]*', '', 'g') WHERE id = ?", actor, proposalId);
         store.refreshContested(perInvoice.keySet());
 
+        Map<String, Object> historyExtras = new LinkedHashMap<>();
+        historyExtras.put("confirmedOverpayment", yes(req.confirmOverpayment()) && over.signum() > 0);
+        historyExtras.put("confirmedUnderpayment", yes(req.confirmUnderpayment()) && under.signum() > 0);
+        historyExtras.put("acknowledgedLowConfidence", !lowNotes.isEmpty());
+        historyExtras.put("overpayment", over.toPlainString());
+        historyExtras.put("underpayment", under.toPlainString());
+        historyExtras.put("invoices", new ArrayList<>(invoiceChanges.values()));
+        history.record(proposalId, MatchEvent.APPROVED, actor, "REVIEWER", historyExtras);
+
         for (PaymentRow p : g.payments().values()) {
             Map<String, Object> d = new LinkedHashMap<>();
             d.put("status", ReviewData.change("PROPOSED", "APPROVED"));
@@ -193,6 +207,8 @@ class ReviewDecisions {
         if (self.status().equals("UNMATCHED") && self.unmatchedByDecision()) {
             jdbc.update("UPDATE payment SET status = 'NEW', unmatched_by_decision = false, unmatched_reason = NULL,"
                     + " version = version + 1 WHERE id = ?", id);
+            history.recordPayment(id, MatchEvent.REOPENED, actor, "REVIEWER",
+                    Map.of("previousStatus", "UNMATCHED"));
             Map<String, Object> d = new LinkedHashMap<>();
             d.put("status", ReviewData.change("UNMATCHED", "NEW"));
             data.audit(actor, "REVIEW_REOPEN", id, d);
@@ -258,6 +274,15 @@ class ReviewDecisions {
         }
         if (g.proposalId() != null) store.refreshFingerprint(g.proposalId());
         store.refreshContested(perInvoice.keySet());
+        Map<String, Object> historyExtras = new LinkedHashMap<>();
+        historyExtras.put("previousStatus", "APPROVED");
+        historyExtras.put("resultStatus", newStatus);
+        historyExtras.put("invoices", new ArrayList<>(invoiceChanges.values()));
+        if (g.proposalId() != null) {
+            history.record(g.proposalId(), MatchEvent.REOPENED, actor, "REVIEWER", historyExtras);
+        } else {
+            history.recordPayment(id, MatchEvent.REOPENED, actor, "REVIEWER", historyExtras);
+        }
         for (PaymentRow p : g.payments().values()) {
             Map<String, Object> d = new LinkedHashMap<>();
             d.put("status", ReviewData.change("APPROVED", newStatus));
@@ -279,7 +304,12 @@ class ReviewDecisions {
             throw ReviewException.conflict("ILLEGAL_STATE", "payment " + id + " is " + p.status().toLowerCase(Locale.ROOT)
                     + ", only new or proposed payments can be marked unmatched");
         }
+        Map<String, Object> historyExtras = new LinkedHashMap<>();
+        historyExtras.put("reason", reason);
+        historyExtras.put("unmatchedPaymentId", id);
+        historyExtras.put("previousStatus", p.status());
         if (g.proposalId() != null) {
+            history.record(g.proposalId(), MatchEvent.UNMATCHED, actor, "REVIEWER", historyExtras);
             List<Long> ids = new ArrayList<>(g.payments().keySet());
             List<Long> invoices = data.dropProposal(g.proposalId(), ids);
             ids.remove(Long.valueOf(id));
@@ -294,6 +324,9 @@ class ReviewDecisions {
         }
         jdbc.update("UPDATE payment SET status = 'UNMATCHED', unmatched_by_decision = true, unmatched_reason = ?,"
                 + " version = version + 1 WHERE id = ?", reason, id);
+        if (g.proposalId() == null) {
+            history.recordPayment(id, MatchEvent.UNMATCHED, actor, "REVIEWER", historyExtras);
+        }
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("status", ReviewData.change(p.status(), "UNMATCHED"));
         d.put("reason", reason);
