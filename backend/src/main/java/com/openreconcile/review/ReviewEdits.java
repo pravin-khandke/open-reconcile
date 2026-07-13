@@ -2,6 +2,8 @@ package com.openreconcile.review;
 
 import com.openreconcile.admin.SettingKey;
 import com.openreconcile.admin.SettingsService;
+import com.openreconcile.audit.MatchEvent;
+import com.openreconcile.audit.MatchHistoryRecorder;
 import com.openreconcile.ingest.NumberDateParsing;
 import com.openreconcile.matching.ProposalStore;
 import com.openreconcile.review.ReviewData.Group;
@@ -48,12 +50,15 @@ class ReviewEdits {
     private final ReviewData data;
     private final SettingsService settings;
     private final ProposalStore store;
+    private final MatchHistoryRecorder history;
 
-    ReviewEdits(JdbcTemplate jdbc, ReviewData data, SettingsService settings, ProposalStore store) {
+    ReviewEdits(JdbcTemplate jdbc, ReviewData data, SettingsService settings, ProposalStore store,
+                MatchHistoryRecorder history) {
         this.jdbc = jdbc;
         this.data = data;
         this.settings = settings;
         this.store = store;
+        this.history = history;
     }
 
     /** Trims, checks the length and rejects control characters. Empty becomes null. */
@@ -201,6 +206,11 @@ class ReviewEdits {
                 keepProposal = true;
             } else {
                 sentBack = new ArrayList<>(g.payments().keySet());
+                Map<String, Object> extras = new LinkedHashMap<>();
+                extras.put("reason", "payment edited");
+                extras.put("editedPaymentId", id);
+                extras.put("changedFields", new ArrayList<>(changes.keySet()));
+                history.record(g.proposalId(), MatchEvent.EXPIRED, actor, "REVIEWER", extras);
                 touchedInvoices = data.dropProposal(g.proposalId(), sentBack);
                 if (status.equals("PROPOSED")) status = "NEW";
             }
