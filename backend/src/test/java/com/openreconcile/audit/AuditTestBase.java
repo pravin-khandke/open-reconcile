@@ -57,4 +57,58 @@ abstract class AuditTestBase extends AbstractPostgresTest {
                 SettingKey.CONFIDENCE_LOW.name(), SettingKey.CONFIDENCE_LOW.defaultValue(),
                 SettingKey.CONFIDENCE_HIGH.name(), SettingKey.CONFIDENCE_HIGH.defaultValue()), "test");
     }
+
+    protected long customer(String name) {
+        return jdbc.queryForObject("INSERT INTO customer(external_ref, name) VALUES (?, ?) RETURNING id", Long.class,
+                "C-" + System.nanoTime(), name);
+    }
+
+    protected long invoice(long customerId, String number, String amount, String currency) {
+        return invoice(customerId, number, amount, currency, DAY.minusDays(20), DAY.plusDays(5));
+    }
+
+    protected long invoice(long customerId, String number, String amount, String currency, LocalDate issue, LocalDate due) {
+        return jdbc.queryForObject("INSERT INTO invoice(customer_id, number, amount, currency, issue_date, due_date, remaining)"
+                        + " VALUES (?, ?, ?::numeric, ?, ?, ?, ?::numeric) RETURNING id", Long.class,
+                customerId, number, amount, currency, issue, due, amount);
+    }
+
+    protected long payment(String amount, String currency, String payer) {
+        return payment(amount, currency, payer, DAY, "UTR" + System.nanoTime(), true, false, false);
+    }
+
+    protected long payment(String amount, String currency, String payer, LocalDate date, String utr,
+                           boolean proposable, boolean returnEntry, boolean needsManual) {
+        return jdbc.queryForObject("INSERT INTO payment(source, amount, currency, date, payer, utr, status, return_entry,"
+                        + " proposable, needs_manual_entry) VALUES ('STATEMENT', ?::numeric, ?, ?, ?, ?, 'NEW', ?, ?, ?)"
+                        + " RETURNING id", Long.class, amount, currency, date, payer, utr, returnEntry, proposable,
+                needsManual);
+    }
+
+    protected long propose(long paymentId, long invoiceId, String amount, MatchCase matchCase, String difference,
+                           double confidence) {
+        MatchProposal p = new MatchProposal(List.of(paymentId),
+                List.of(new ProposedAllocation(paymentId, invoiceId, new BigDecimal(amount))), matchCase,
+                new BigDecimal(difference), confidence, List.of("test evidence"), false);
+        return tx.execute(s -> store.save(p));
+    }
+
+    protected long proposeExact(long paymentId, long invoiceId, String amount) {
+        return propose(paymentId, invoiceId, amount, MatchCase.EXACT, "0", 0.95);
+    }
+
+    /** A clean exact match: invoice 100 USD, payment 100 USD from the same customer name, approved. */
+    protected long[] cleanApprovedMatch() {
+        long customer = customer("Acme Traders");
+        long invoice = invoice(customer, "INV-1", "100.0000", "USD");
+        long payment = payment("100.0000", "USD", "Acme Traders");
+        long proposal = proposeExact(payment, invoice, "100.0000");
+        long version = version(payment);
+        review.approve(payment, new ApproveRequest(version, false, false, false), "alice");
+        return new long[] {payment, invoice, proposal};
+    }
+
+    protected long version(long paymentId) {
+        return jdbc.queryForObject("SELECT version FROM payment WHERE id = ?", Long.class, paymentId);
+    }
 }
