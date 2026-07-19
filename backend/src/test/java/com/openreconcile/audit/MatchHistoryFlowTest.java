@@ -53,4 +53,41 @@ class MatchHistoryFlowTest extends AuditTestBase {
         assertThat(detail.payload().path("allocations").get(0).path("amount").asText()).isEqualTo("100.0000");
         assertThat(detail.payload().path("settings").path("dateWindowDays").asInt()).isEqualTo(30);
     }
+
+    @Test
+    void approval_appends_a_row_with_confirmed_allocations_and_flags() {
+        long[] ids = cleanApprovedMatch();
+        List<Map<String, Object>> rows = rows();
+        assertThat(rows).extracting(r -> r.get("event")).containsExactly("PROPOSED", "APPROVED");
+        Map<String, Object> approved = rows.get(1);
+        assertThat(approved.get("actor")).isEqualTo("alice");
+        assertThat(approved.get("source")).isEqualTo("REVIEWER");
+        HistoryDetail detail = historyService.get(((Number) approved.get("id")).longValue());
+        assertThat(detail.payload().path("payments").get(0).path("status").asText()).isEqualTo("APPROVED");
+        assertThat(detail.payload().path("allocations").get(0).path("status").asText()).isEqualTo("CONFIRMED");
+        assertThat(detail.payload().path("invoices").get(0).path("remaining").asText()).isEqualTo("0.0000");
+        assertThat(detail.payload().path("extras").path("confirmedOverpayment").asBoolean()).isFalse();
+        assertThat(detail.payload().path("extras").path("acknowledgedLowConfidence").asBoolean()).isFalse();
+        assertThat(detail.payload().path("confirmedBy").asText()).isEqualTo("alice");
+    }
+
+    @Test
+    void manual_link_and_unlink_are_recorded() {
+        long customer = customer("Acme Traders");
+        long invoice = invoice(customer, "INV-1", "100.0000", "USD");
+        long payment = payment("100.0000", "USD", "Acme Traders");
+        long v = version(payment);
+        review.link(payment, new LinkRequest(v, invoice, new BigDecimal("100.0000")), "rita");
+        assertThat(rows()).extracting(r -> r.get("event")).containsExactly("LINKED");
+        HistoryDetail linked = historyService.get(((Number) rows().get(0).get("id")).longValue());
+        assertThat(linked.payload().path("extras").path("action").asText()).isEqualTo("created");
+        assertThat(linked.payload().path("allocations")).hasSize(1);
+
+        long afterLink = version(payment);
+        review.unlink(payment, invoice, afterLink, "rita");
+        assertThat(rows()).extracting(r -> r.get("event")).containsExactly("LINKED", "UNLINKED");
+        HistoryDetail unlinked = historyService.get(((Number) rows().get(1).get("id")).longValue());
+        assertThat(unlinked.payload().path("extras").path("amount").asText()).isEqualTo("100.0000");
+        assertThat(unlinked.payload().path("extras").path("result").asText()).contains("NEW");
+    }
 }
