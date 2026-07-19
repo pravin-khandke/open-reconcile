@@ -18,4 +18,39 @@ class MatchHistoryFlowTest extends AuditTestBase {
         return jdbc.queryForList("SELECT id, proposal_id, event, match_case, source, actor, total_payment, total_allocated,"
                 + " currency FROM match_history ORDER BY id");
     }
+
+    @Test
+    void saving_a_proposal_writes_a_complete_snapshot() {
+        long customer = customer("Acme Traders");
+        long invoice = invoice(customer, "INV-1", "100.0000", "USD");
+        long payment = payment("100.0000", "USD", "Acme Traders");
+        long proposal = proposeExact(payment, invoice, "100.0000");
+
+        List<Map<String, Object>> rows = rows();
+        assertThat(rows).hasSize(1);
+        Map<String, Object> row = rows.get(0);
+        assertThat(row.get("event")).isEqualTo("PROPOSED");
+        assertThat(((Number) row.get("proposal_id")).longValue()).isEqualTo(proposal);
+        assertThat(row.get("source")).isEqualTo("MATCHING_JOB");
+        assertThat(row.get("actor")).isEqualTo("system");
+        assertThat(row.get("match_case")).isEqualTo("EXACT");
+        assertThat((BigDecimal) row.get("total_payment")).isEqualByComparingTo("100.0000");
+        assertThat((BigDecimal) row.get("total_allocated")).isEqualByComparingTo("100.0000");
+        assertThat(row.get("currency")).isEqualTo("USD");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM match_history_payment WHERE payment_id = ?", Integer.class, payment)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM match_history_invoice WHERE invoice_id = ?", Integer.class, invoice)).isEqualTo(1);
+
+        HistoryPage page = historyService.list(payment, null, null, null, 0, 20);
+        assertThat(page.totalElements()).isEqualTo(1);
+        HistoryView view = page.content().get(0);
+        assertThat(view.paymentIds()).containsExactly(payment);
+        assertThat(view.invoiceIds()).containsExactly(invoice);
+        HistoryDetail detail = historyService.get(view.id());
+        assertThat(detail.payload().path("event").asText()).isEqualTo("PROPOSED");
+        assertThat(detail.payload().path("payments").get(0).path("id").asLong()).isEqualTo(payment);
+        assertThat(detail.payload().path("invoices").get(0).path("number").asText()).isEqualTo("INV-1");
+        assertThat(detail.payload().path("invoices").get(0).path("customerName").asText()).isEqualTo("Acme Traders");
+        assertThat(detail.payload().path("allocations").get(0).path("amount").asText()).isEqualTo("100.0000");
+        assertThat(detail.payload().path("settings").path("dateWindowDays").asInt()).isEqualTo(30);
+    }
 }
