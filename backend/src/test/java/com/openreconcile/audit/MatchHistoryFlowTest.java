@@ -90,4 +90,37 @@ class MatchHistoryFlowTest extends AuditTestBase {
         assertThat(unlinked.payload().path("extras").path("amount").asText()).isEqualTo("100.0000");
         assertThat(unlinked.payload().path("extras").path("result").asText()).contains("NEW");
     }
+
+    @Test
+    void unmatched_of_a_proposed_payment_is_recorded_and_no_longer_active() {
+        long customer = customer("Acme Traders");
+        long invoice = invoice(customer, "INV-1", "100.0000", "USD");
+        long payment = payment("100.0000", "USD", "Acme Traders");
+        proposeExact(payment, invoice, "100.0000");
+        review.unmatched(payment, new UnmatchedRequest(version(payment), "not a customer payment"), "rita");
+
+        assertThat(rows()).extracting(r -> r.get("event")).containsExactly("PROPOSED", "UNMATCHED");
+        HistoryDetail detail = historyService.get(((Number) rows().get(1).get("id")).longValue());
+        assertThat(detail.payload().path("extras").path("reason").asText()).isEqualTo("not a customer payment");
+        assertThat(detail.payload().path("allocations")).hasSize(1);
+
+        AuditRunResult run = audit.run("alice", false);
+        assertThat(run.run().recordsScanned()).isZero();
+    }
+
+    @Test
+    void editing_a_payment_that_drops_its_proposal_records_expiry() {
+        long customer = customer("Acme Traders");
+        long invoice = invoice(customer, "INV-1", "100.0000", "USD");
+        long payment = payment("100.0000", "USD", "Acme Traders");
+        proposeExact(payment, invoice, "100.0000");
+        review.edit(payment, new com.openreconcile.review.ReviewModels.EditRequest(version(payment), null,
+                "110.00", null, null, null, null, null, null, null), "rita");
+
+        assertThat(rows()).extracting(r -> r.get("event")).containsExactly("PROPOSED", "EXPIRED");
+        HistoryDetail detail = historyService.get(((Number) rows().get(1).get("id")).longValue());
+        assertThat(detail.payload().path("extras").path("reason").asText()).isEqualTo("payment edited");
+        assertThat(detail.payload().path("payments").get(0).path("amount").asText()).isEqualTo("100.0000");
+        assertThat(audit.run("alice", false).run().recordsScanned()).isZero();
+    }
 }
