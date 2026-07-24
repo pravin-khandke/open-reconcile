@@ -123,4 +123,62 @@ class MatchHistoryFlowTest extends AuditTestBase {
         assertThat(detail.payload().path("payments").get(0).path("amount").asText()).isEqualTo("100.0000");
         assertThat(audit.run("alice", false).run().recordsScanned()).isZero();
     }
+
+    @Test
+    void a_stale_proposal_is_recorded_as_expired_before_it_is_removed() {
+        long customer = customer("Acme Traders");
+        long invoice = invoice(customer, "INV-1", "100.0000", "USD");
+        long payment = payment("100.0000", "USD", "Acme Traders");
+        proposeExact(payment, invoice, "100.0000");
+        jdbc.update("UPDATE invoice SET remaining = 40.0000 WHERE id = ?", invoice);
+
+        assertThat(store.refreshStale()).isEqualTo(1);
+        assertThat(rows()).extracting(r -> r.get("event")).containsExactly("PROPOSED", "EXPIRED");
+        assertThat(jdbc.queryForObject("SELECT proposal_id FROM match_history WHERE event = 'EXPIRED'", Long.class)).isNotNull();
+    }
+
+    @Test
+    void reopen_is_an_active_history_event_again() {
+        long[] ids = cleanApprovedMatch();
+        long payment = ids[0];
+        review.reopen(payment, version(payment), "rita");
+
+        assertThat(rows()).extracting(r -> r.get("event")).containsExactly("PROPOSED", "APPROVED", "REOPENED");
+        HistoryDetail reopened = historyService.get(((Number) rows().get(2).get("id")).longValue());
+        assertThat(reopened.payload().path("payments").get(0).path("status").asText()).isEqualTo("PROPOSED");
+        assertThat(reopened.payload().path("allocations").get(0).path("status").asText()).isEqualTo("PROPOSED");
+        assertThat(reopened.payload().path("extras").path("previousStatus").asText()).isEqualTo("APPROVED");
+        AuditRunResult run = audit.run("alice", false);
+        assertThat(run.run().recordsScanned()).isEqualTo(1);
+    }
+
+    @Test
+    void a_multi_payment_proposal_keeps_every_payment_in_its_snapshot() {
+        long customer = customer("Acme Traders");
+        long invoice = invoice(customer, "INV-1", "100.0000", "USD");
+        long p1 = payment("60.0000", "USD", "Acme Traders");
+        long p2 = payment("40.0000", "USD", "Acme Traders");
+        tx.execute(s -> store.save(new com.openreconcile.matching.MatchProposal(List.of(p1, p2),
+                List.of(new com.openreconcile.matching.MatchProposal.ProposedAllocation(p1, invoice, new BigDecimal("60.0000")),
+                        new com.openreconcile.matching.MatchProposal.ProposedAllocation(p2, invoice, new BigDecimal("40.0000"))),
+                MatchCase.MULTI_PAYMENT, BigDecimal.ZERO, 0.9, List.of("two payments"), false)));
+        HistoryDetail detail = historyService.get(((Number) rows().get(0).get("id")).longValue());
+        assertThat(detail.payload().path("payments")).hasSize(2);
+        assertThat(detail.payload().path("allocations")).hasSize(2);
+        HistoryPage page = historyService.list(null, invoice, null, "PROPOSED", 0, 20);
+        assertThat(page.content()).hasSize(1);
+        assertThat(page.content().get(0).paymentIds()).containsExactly(p1, p2);
+    }
+
+    @Test
+    void unmatched_on_a_payment_without_a_proposal_is_recorded_too() {
+        long payment = payment("100.0000", "USD", "Acme Traders");
+        review.unmatched(payment, new UnmatchedRequest(version(payment), "salary credit"), "rita");
+        List<Map<String, Object>> rows = rows();
+        assertThat(rows).extracting(r -> r.get("event")).containsExactly("UNMATCHED");
+        assertThat(rows.get(0).get("proposal_id")).isNull();
+        HistoryDetail detail = historyService.get(((Number) rows.get(0).get("id")).longValue());
+        assertThat(detail.payload().path("payments").get(0).path("status").asText()).isEqualTo("UNMATCHED");
+        assertThat(audit.run("alice", false).run().recordsScanned()).isZero();
+    }
 }
