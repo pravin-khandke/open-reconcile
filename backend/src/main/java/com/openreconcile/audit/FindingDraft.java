@@ -19,4 +19,26 @@ public record FindingDraft(AuditSource source,
                            String title,
                            String detail,
                            Map<String, Object> evidence) {
+    public FindingDraft {
+        source = source == null ? AuditSource.DETERMINISTIC : source;
+        discriminator = discriminator == null ? "" : discriminator;
+        title = title == null ? "" : title;
+        detail = detail == null ? "" : detail;
+        evidence = evidence == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(evidence));
+    }
+
+    /** A deterministic finding about one snapshot. */
+    public static FindingDraft deterministic(String ruleCode, AuditSeverity severity, MatchSnapshot m,
+                                             Long paymentId, Long invoiceId, String discriminator,
+                                             String title, String detail, Map<String, Object> evidence) {
+        return new FindingDraft(AuditSource.DETERMINISTIC, ruleCode, severity, m.historyId(), m.proposalId(),
+                paymentId, invoiceId, discriminator, title, detail, evidence);
+    }
+
+    /** An AI finding. The rule code is already prefixed and sanitized by the parser. */
+    public static FindingDraft ai(String ruleCode, AuditSeverity severity, MatchSnapshot m, Long paymentId,
+                                  Long invoiceId, String title, String detail, Map<String, Object> evidence) {
+        return new FindingDraft(AuditSource.AI, ruleCode, severity, m.historyId(), m.proposalId(), paymentId,
+                invoiceId, "ai", title, detail, evidence);
+    }
 }
