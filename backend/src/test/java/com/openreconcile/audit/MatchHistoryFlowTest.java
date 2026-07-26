@@ -181,4 +181,38 @@ class MatchHistoryFlowTest extends AuditTestBase {
         assertThat(detail.payload().path("payments").get(0).path("status").asText()).isEqualTo("UNMATCHED");
         assertThat(audit.run("alice", false).run().recordsScanned()).isZero();
     }
+
+    @Test
+    void history_list_filters_pages_and_refuses_unknown_events() {
+        long customer = customer("Acme Traders");
+        long invoice = invoice(customer, "INV-1", "100.0000", "USD");
+        long payment = payment("100.0000", "USD", "Acme Traders");
+        long proposal = proposeExact(payment, invoice, "100.0000");
+        for (int i = 0; i < 4; i++) history.record(proposal, MatchEvent.LINKED, "rita", "REVIEWER", Map.of("step", i));
+
+        HistoryPage first = historyService.list(null, null, proposal, "LINKED", 0, 2);
+        assertThat(first.totalElements()).isEqualTo(4);
+        assertThat(first.totalPages()).isEqualTo(2);
+        assertThat(first.content()).hasSize(2);
+        HistoryPage second = historyService.list(null, null, proposal, "LINKED", 1, 2);
+        assertThat(second.content()).hasSize(2);
+        assertThat(second.content().get(0).id()).isLessThan(first.content().get(0).id());
+        assertThat(historyService.list(null, invoice, null, null, 0, 20).totalElements()).isEqualTo(5);
+        assertThat(historyService.list(999999L, null, null, null, 0, 20).totalElements()).isZero();
+        assertThatThrownBy(() -> historyService.list(null, null, null, "BOGUS", 0, 20))
+                .isInstanceOfSatisfying(AuditException.class, e -> assertThat(e.status().value()).isEqualTo(400));
+        assertThatThrownBy(() -> historyService.get(999999L))
+                .isInstanceOfSatisfying(AuditException.class, e -> assertThat(e.status().value()).isEqualTo(404));
+    }
+
+    @Test
+    void a_reviewer_refusal_does_not_leave_a_history_row() {
+        long customer = customer("Acme Traders");
+        long invoice = invoice(customer, "INV-1", "100.0000", "USD");
+        long payment = payment("100.0000", "USD", "Acme Traders");
+        long v = version(payment);
+        assertThatThrownBy(() -> review.link(payment, new LinkRequest(v, invoice, new BigDecimal("120.00")), "rita"))
+                .isInstanceOf(ReviewException.class);
+        assertThat(rows()).isEmpty();
+    }
 }
