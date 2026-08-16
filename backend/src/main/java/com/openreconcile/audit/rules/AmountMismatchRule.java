@@ -27,4 +27,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class AmountMismatchRule implements DeterministicRule {
+    public static final String CODE = "AMOUNT_MISMATCH";
+
+    @Override public String code() { return CODE; }
+    @Override public String title() { return "Payment and allocations differ"; }
 }
