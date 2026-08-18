@@ -30,4 +30,36 @@ public class AmountScaleMismatchRule implements DeterministicRule {
 
     @Override public String code() { return CODE; }
     @Override public String title() { return "Amounts differ by a factor of ten"; }
+
+    @Override
+    public List<FindingDraft> evaluate(AuditContext ctx) {
+        List<FindingDraft> out = new ArrayList<>();
+        for (MatchSnapshot m : ctx.matches()) {
+            for (SnapshotPayment p : m.payments()) {
+                List<SnapshotAllocation> allocs = allocationsFor(m, p.id());
+                if (allocs.isEmpty()) continue;
+                BigDecimal payment = nz(p.amount());
+                BigDecimal allocated = RuleSupport.sum(allocs.stream().map(SnapshotAllocation::amount).toList());
+                if (payment.signum() <= 0 || allocated.signum() <= 0) continue;
+                BigDecimal ratio = payment.divide(allocated, MathContext.DECIMAL64);
+                for (double factor : FACTORS) {
+                    double relative = Math.abs(ratio.doubleValue() / factor - 1.0);
+                    if (relative <= TOLERANCE) {
+                        Long invoiceId = allocs.size() == 1 ? allocs.get(0).invoiceId() : null;
+                        out.add(FindingDraft.deterministic(CODE, AuditSeverity.CRITICAL, m, p.id(), invoiceId, "",
+                                "Amounts differ by a factor of ten",
+                                "payment " + p.id() + " is " + money(payment) + " " + p.currency() + " and the allocated"
+                                        + " amount is " + money(allocated) + ", a ratio of "
+                                        + ratio.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
+                                        + " (about " + factor + "x): check for a misplaced decimal point or a missing digit",
+                                evidence("paymentAmount", money(payment), "allocated", money(allocated),
+                                        "currency", p.currency(), "ratio", ratio.doubleValue(),
+                                        "matchedFactor", factor)));
+                        break;
+                    }
+                }
+            }
+        }
+        return out;
+    }
 }
