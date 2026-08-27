@@ -28,4 +28,33 @@ public class DuplicateInvoiceNumberRule implements DeterministicRule {
 
     @Override public String code() { return CODE; }
     @Override public String title() { return "Invoice number is used by different invoices"; }
+
+    @Override
+    public List<FindingDraft> evaluate(AuditContext ctx) {
+        Map<String, List<Use>> byNumber = new LinkedHashMap<>();
+        for (MatchSnapshot m : ctx.matches()) {
+            for (SnapshotInvoice inv : m.invoices()) {
+                if (inv.number() == null || inv.number().isBlank()) continue;
+                String key = inv.number().trim().toLowerCase(Locale.ROOT);
+                byNumber.computeIfAbsent(key, k -> new ArrayList<>()).add(new Use(m, inv));
+            }
+        }
+        List<FindingDraft> out = new ArrayList<>();
+        for (List<Use> uses : byNumber.values()) {
+            Set<Long> ids = new LinkedHashSet<>();
+            for (Use u : uses) ids.add(u.invoice().id());
+            if (ids.size() < 2) continue;
+            List<String> customers = uses.stream().map(u -> u.invoice().customerName()).distinct().toList();
+            for (Use u : uses) {
+                out.add(FindingDraft.deterministic(CODE, AuditSeverity.WARNING, u.snapshot(), null,
+                        u.invoice().id(), "",
+                        "Invoice number is used by different invoices",
+                        "invoice number " + u.invoice().number() + " is used by invoice ids " + ids
+                                + " (customers " + customers + "), so matching by number is ambiguous",
+                        evidence("invoiceNumber", u.invoice().number(), "invoiceIds", new ArrayList<>(ids),
+                                "customerNames", customers)));
+            }
+        }
+        return out;
+    }
 }
