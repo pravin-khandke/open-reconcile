@@ -1,0 +1,31 @@
+package com.openreconcile.audit.rules;
+
+import static com.openreconcile.audit.rules.RuleSupport.evidence;
+
+import com.openreconcile.audit.AuditContext;
+import com.openreconcile.audit.AuditSeverity;
+import com.openreconcile.audit.FindingDraft;
+import com.openreconcile.audit.MatchSnapshot;
+import com.openreconcile.audit.SnapshotInvoice;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.stereotype.Component;
+
+/**
+ * The same invoice number used on two different invoice ids (for example two customers each having an
+ * invoice 1042) makes matching by invoice number ambiguous. Reported as a warning with both invoice ids.
+ */
+@Component
+public class DuplicateInvoiceNumberRule implements DeterministicRule {
+    public static final String CODE = "DUPLICATE_INVOICE_NUMBER";
+
+    private record Use(MatchSnapshot snapshot, SnapshotInvoice invoice) {}
+
+    @Override public String code() { return CODE; }
+    @Override public String title() { return "Invoice number is used by different invoices"; }
+}
