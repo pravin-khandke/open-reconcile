@@ -26,4 +26,32 @@ public class DuplicatePaymentMatchRule implements DeterministicRule {
 
     @Override public String code() { return CODE; }
     @Override public String title() { return "Payment appears in more than one active match"; }
+
+    @Override
+    public List<FindingDraft> evaluate(AuditContext ctx) {
+        Map<Long, List<SnapshotPayment>> byPayment = new LinkedHashMap<>();
+        Map<Long, Set<String>> proposals = new LinkedHashMap<>();
+        for (MatchSnapshot m : ctx.matches()) {
+            for (SnapshotPayment p : m.payments()) {
+                byPayment.computeIfAbsent(p.id(), k -> new ArrayList<>()).add(p);
+                proposals.computeIfAbsent(p.id(), k -> new LinkedHashSet<>())
+                        .add(m.proposalId() == null ? "history:" + m.historyId() : "proposal:" + m.proposalId());
+            }
+        }
+        List<FindingDraft> out = new ArrayList<>();
+        for (Map.Entry<Long, List<SnapshotPayment>> e : byPayment.entrySet()) {
+            Set<String> owners = proposals.get(e.getKey());
+            long distinctProposals = owners.stream().filter(s -> s.startsWith("proposal:")).distinct().count();
+            if (distinctProposals < 2) continue;
+            List<String> sortedOwners = new ArrayList<>(new TreeSet<>(owners));
+            for (MatchSnapshot m : ctx.matches()) {
+                if (m.payment(e.getKey()).isEmpty()) continue;
+                out.add(FindingDraft.deterministic(CODE, AuditSeverity.CRITICAL, m, e.getKey(), null, "",
+                        "Payment appears in more than one active match",
+                        "payment " + e.getKey() + " appears in active matches " + sortedOwners,
+                        evidence("paymentId", e.getKey(), "owners", sortedOwners)));
+            }
+        }
+        return out;
+    }
 }
