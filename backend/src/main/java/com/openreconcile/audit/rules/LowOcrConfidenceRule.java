@@ -20,4 +20,28 @@ import org.springframework.stereotype.Component;
 @Component
 public class LowOcrConfidenceRule implements DeterministicRule {
     public static final String CODE = "LOW_OCR_CONFIDENCE";
+
+    @Override public String code() { return CODE; }
+    @Override public String title() { return "Low confidence OCR field in a match"; }
+
+    @Override
+    public List<FindingDraft> evaluate(AuditContext ctx) {
+        List<FindingDraft> out = new ArrayList<>();
+        for (MatchSnapshot m : ctx.matches()) {
+            if (m.isApproved() && m.acknowledgedLowConfidence()) continue;
+            for (SnapshotPayment p : m.payments()) {
+                if (p.lowOcrFields().isEmpty()) continue;
+                String fields = String.join(", ", new TreeSet<>(p.lowOcrFields()));
+                AuditSeverity severity = m.isApproved() ? AuditSeverity.CRITICAL : AuditSeverity.WARNING;
+                out.add(FindingDraft.deterministic(CODE, severity, m, p.id(), null, "",
+                        "Low confidence OCR field in a match",
+                        "payment " + p.id() + " was read by OCR with low confidence fields (" + fields + ") and "
+                                + (m.isApproved() ? "the approval has no acknowledgement of them"
+                                        : "the reviewer must compare them with the check image before approval"),
+                        evidence("lowFields", new ArrayList<>(new TreeSet<>(p.lowOcrFields())),
+                                "source", p.source(), "event", m.event())));
+            }
+        }
+        return out;
+    }
 }
