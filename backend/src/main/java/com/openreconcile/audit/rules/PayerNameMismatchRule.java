@@ -27,4 +27,41 @@ public class PayerNameMismatchRule implements DeterministicRule {
 
     @Override public String code() { return CODE; }
     @Override public String title() { return "Payer name does not resemble the customer"; }
+
+    @Override
+    public List<FindingDraft> evaluate(AuditContext ctx) {
+        List<FindingDraft> out = new ArrayList<>();
+        for (MatchSnapshot m : ctx.matches()) {
+            for (SnapshotPayment p : m.payments()) {
+                String payer = normalizeName(p.payer());
+                if (payer.isEmpty()) continue;
+                List<SnapshotAllocation> allocs = RuleSupport.allocationsFor(m, p.id());
+                if (allocs.isEmpty()) continue;
+                double best = -1;
+                String bestCustomer = null;
+                Long bestInvoice = null;
+                for (SnapshotAllocation a : allocs) {
+                    SnapshotInvoice inv = RuleSupport.invoice(m, a.invoiceId());
+                    if (inv == null || inv.customerName() == null) continue;
+                    double score = JaroWinkler.similarity(payer, normalizeName(inv.customerName()));
+                    if (score > best) {
+                        best = score;
+                        bestCustomer = inv.customerName();
+                        bestInvoice = inv.id();
+                    }
+                }
+                if (best >= 0 && best < MIN_SIMILARITY) {
+                    out.add(FindingDraft.deterministic(CODE, AuditSeverity.WARNING, m, p.id(), bestInvoice, "",
+                            "Payer name does not resemble the customer",
+                            "payer '" + p.payer() + "' has similarity " + String.format(java.util.Locale.ROOT, "%.2f", best)
+                                    + " with customer '" + bestCustomer + "', below " + MIN_SIMILARITY
+                                    + "; check that the right customer was matched",
+                            evidence("payer", p.payer(), "customerName", bestCustomer,
+                                    "similarity", String.format(java.util.Locale.ROOT, "%.4f", best),
+                                    "threshold", MIN_SIMILARITY)));
+                }
+            }
+        }
+        return out;
+    }
 }
