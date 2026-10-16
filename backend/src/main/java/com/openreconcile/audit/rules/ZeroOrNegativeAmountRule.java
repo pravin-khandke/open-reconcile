@@ -22,4 +22,39 @@ public class ZeroOrNegativeAmountRule implements DeterministicRule {
 
     @Override public String code() { return CODE; }
     @Override public String title() { return "Zero or negative amount in a match"; }
+
+    @Override
+    public List<FindingDraft> evaluate(AuditContext ctx) {
+        List<FindingDraft> out = new ArrayList<>();
+        for (MatchSnapshot m : ctx.matches()) {
+            for (SnapshotPayment p : m.payments()) {
+                if (p.amount() == null || p.amount().signum() <= 0) {
+                    out.add(FindingDraft.deterministic(CODE, AuditSeverity.CRITICAL, m, p.id(), null, "payment:" + p.id(),
+                            "Payment amount is zero or negative",
+                            "payment " + p.id() + " in this match has amount " + money(p.amount()) + " " + p.currency(),
+                            evidence("kind", "payment", "amount", money(p.amount()), "currency", p.currency())));
+                }
+            }
+            for (SnapshotAllocation a : m.allocations()) {
+                if (a.amount() == null || a.amount().signum() <= 0) {
+                    out.add(FindingDraft.deterministic(CODE, AuditSeverity.CRITICAL, m, a.paymentId(), a.invoiceId(),
+                            "allocation:" + a.paymentId() + ":" + a.invoiceId(),
+                            "Allocation amount is zero or negative",
+                            "the allocation of payment " + a.paymentId() + " to invoice " + a.invoiceId()
+                                    + " has amount " + money(a.amount()),
+                            evidence("kind", "allocation", "paymentId", a.paymentId(), "invoiceId", a.invoiceId(),
+                                    "amount", money(a.amount()))));
+                }
+            }
+            for (SnapshotInvoice inv : m.invoices()) {
+                if (inv.amount() == null || inv.amount().signum() <= 0) {
+                    out.add(FindingDraft.deterministic(CODE, AuditSeverity.CRITICAL, m, null, inv.id(), "invoice:" + inv.id(),
+                            "Invoice amount is zero or negative",
+                            "invoice " + inv.number() + " in this match has amount " + money(inv.amount()) + " " + inv.currency(),
+                            evidence("kind", "invoice", "invoiceNumber", inv.number(), "amount", money(inv.amount()))));
+                }
+            }
+        }
+        return out;
+    }
 }
