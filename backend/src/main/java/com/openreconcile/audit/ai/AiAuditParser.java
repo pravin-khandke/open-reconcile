@@ -61,4 +61,52 @@ public final class AiAuditParser {
         }
         return out;
     }
+
+    private static JsonNode readObject(String content) {
+        if (content == null) throw new AiCallException("the AI audit returned an empty answer");
+        String text = content.trim();
+        int start = text.indexOf('{');
+        int end = text.lastIndexOf('}');
+        if (start < 0 || end <= start) throw new AiCallException("the AI audit answer is not a JSON object");
+        try {
+            JsonNode node = JSON.readTree(text.substring(start, end + 1));
+            if (node == null || !node.isObject()) throw new AiCallException("the AI audit answer is not a JSON object");
+            return node;
+        } catch (AiCallException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AiCallException("the AI audit answer is not valid JSON");
+        }
+    }
+
+    private static MatchSnapshot resolve(List<MatchSnapshot> records, Long proposalId, Long paymentId) {
+        if (proposalId != null) {
+            for (MatchSnapshot m : records) {
+                if (proposalId.equals(m.proposalId()) && (paymentId == null || m.payment(paymentId).isPresent())) {
+                    return m;
+                }
+            }
+            return null;   // a proposal id the model was not shown is a hallucination
+        }
+        if (paymentId != null) {
+            for (MatchSnapshot m : records) {
+                if (m.payment(paymentId).isPresent()) return m;
+            }
+        }
+        return null;
+    }
+
+    private static Long number(JsonNode n, String field) {
+        JsonNode v = n.get(field);
+        if (v == null || v.isNull()) return null;
+        if (v.isIntegralNumber()) return v.asLong();
+        if (v.isTextual()) {
+            try {
+                return Long.parseLong(v.asText().trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
 }
