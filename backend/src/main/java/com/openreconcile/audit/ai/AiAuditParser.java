@@ -109,4 +109,23 @@ public final class AiAuditParser {
         }
         return null;
     }
+
+    private static String text(JsonNode n, String field, String fallback) {
+        JsonNode v = n.get(field);
+        if (v == null || v.isNull()) return fallback;
+        String s = v.asText("").trim();
+        return s.isEmpty() ? fallback : s;
+    }
+
+    private static String ruleCode(String raw) {
+        String s = raw == null ? "" : raw.trim().toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9_]+", "_");
+        s = s.replaceAll("^_+|_+$", "");
+        if (s.isEmpty()) s = "FINDING";
+        if (!s.startsWith("AI_")) s = "AI_" + s;
+        return cap(s, 64);
+    }
+
+    private static String cap(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max);
+    }
 }
