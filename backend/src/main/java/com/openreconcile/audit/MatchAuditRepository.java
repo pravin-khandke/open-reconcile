@@ -23,4 +23,27 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public class MatchAuditRepository {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final int MAX_PAGE_SIZE = 100;
+
+    private final JdbcTemplate jdbc;
+
+    public MatchAuditRepository(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public long createRun(String triggerType, String requestedBy) {
+        Long id = jdbc.queryForObject("INSERT INTO match_audit_run(trigger_type, requested_by) VALUES (?, ?) RETURNING id",
+                Long.class, triggerType, requestedBy);
+        if (id == null) throw new IllegalStateException("audit run was not created");
+        return id;
+    }
+
+    public void finishRun(long runId, int recordsScanned, String aiStatus, String aiModel, String aiMessage) {
+        jdbc.update("UPDATE match_audit_run SET finished_at = now(), records_scanned = ?,"
+                        + " deterministic_findings = (SELECT count(*) FROM match_audit_finding WHERE run_id = ? AND source = 'DETERMINISTIC'),"
+                        + " ai_findings = (SELECT count(*) FROM match_audit_finding WHERE run_id = ? AND source = 'AI'),"
+                        + " ai_status = ?, ai_model = ?, ai_message = ? WHERE id = ?",
+                recordsScanned, runId, runId, aiStatus, aiModel, aiMessage, runId);
+    }
 }
