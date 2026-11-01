@@ -155,4 +155,64 @@ public class MatchAuditRepository {
                         + " count(*) FILTER (WHERE source = 'AI') AS ai FROM match_audit_finding WHERE run_id = ?",
                 (rs, n) -> java.util.Map.of("det", rs.getInt("det"), "ai", rs.getInt("ai")), runId);
     }
+
+    private static FindingView mapFinding(ResultSet rs) throws SQLException {
+        JsonNode evidence = null;
+        String raw = rs.getString("evidence");
+        if (raw != null && !raw.isBlank()) {
+            try {
+                evidence = JSON.readTree(raw);
+            } catch (Exception ignored) {
+                evidence = null;
+            }
+        }
+        return new FindingView(rs.getLong("id"), rs.getLong("run_id"), rs.getString("source"),
+                rs.getString("rule_code"), rs.getString("severity"),
+                nullableLong(rs, "history_id"), nullableLong(rs, "proposal_id"),
+                nullableLong(rs, "payment_id"), nullableLong(rs, "invoice_id"),
+                rs.getString("title"), rs.getString("detail"), evidence, rs.getString("status"),
+                rs.getInt("times_seen"), instant(rs.getTimestamp("created_at")), instant(rs.getTimestamp("last_seen_at")),
+                rs.getString("resolved_by"), instant(rs.getTimestamp("resolved_at")), rs.getString("resolution_note"));
+    }
+
+    private static AuditRunView mapRun(ResultSet rs) throws SQLException {
+        return new AuditRunView(rs.getLong("id"), rs.getString("trigger_type"), rs.getString("requested_by"),
+                instant(rs.getTimestamp("started_at")), instant(rs.getTimestamp("finished_at")),
+                rs.getInt("records_scanned"), rs.getInt("deterministic_findings"), rs.getInt("ai_findings"),
+                rs.getString("ai_status"), rs.getString("ai_model"), rs.getString("ai_message"));
+    }
+
+    private static Long nullableLong(ResultSet rs, String col) throws SQLException {
+        long v = rs.getLong(col);
+        return rs.wasNull() ? null : v;
+    }
+
+    private static Instant instant(Timestamp t) {
+        return t == null ? null : t.toInstant();
+    }
+
+    private static String sanitizeRule(String raw, AuditSource source) {
+        String s = raw == null ? "" : raw.trim().toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9_]+", "_");
+        s = s.replaceAll("^_+|_+$", "");
+        if (s.isEmpty()) s = source == AuditSource.AI ? "AI_FINDING" : "RULE";
+        if (source == AuditSource.AI && !s.startsWith("AI_")) s = "AI_" + s;
+        return s;
+    }
+
+    private static String cap(String s, int max) {
+        if (s == null) return "";
+        return s.length() <= max ? s : s.substring(0, max);
+    }
+
+    static String findingKey(AuditSource source, String ruleCode, Long historyId, Long proposalId, Long paymentId,
+                             Long invoiceId, String discriminator) {
+        String text = source.name() + "|" + ruleCode + "|" + historyId + "|" + proposalId + "|" + paymentId + "|"
+                + invoiceId + "|" + discriminator;
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 }
