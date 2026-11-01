@@ -111,4 +111,48 @@ public class MatchAuditRepository {
                         + " LIMIT ? OFFSET ?", (rs, n) -> mapFinding(rs), pageArgs.toArray());
         return new FindingPage(rows, p, s, totalElements, totalPages);
     }
+
+    public Optional<FindingView> findFinding(long id) {
+        List<FindingView> rows = jdbc.query("SELECT id, run_id, source, rule_code, severity, history_id, proposal_id,"
+                + " payment_id, invoice_id, title, detail, evidence::text AS evidence, status, times_seen,"
+                + " created_at, last_seen_at, resolved_by, resolved_at, resolution_note"
+                + " FROM match_audit_finding WHERE id = ?", (rs, n) -> mapFinding(rs), id);
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+
+    /** Moves an OPEN finding to ACKNOWLEDGED or DISMISSED. Returns empty when it was not OPEN. */
+    public Optional<FindingView> resolve(long id, FindingStatus status, String actor, String note) {
+        int changed = jdbc.update("UPDATE match_audit_finding SET status = ?, resolved_by = ?, resolved_at = now(),"
+                        + " resolution_note = ? WHERE id = ? AND status = 'OPEN'",
+                status.name(), actor, note == null ? null : cap(note, 500), id);
+        if (changed == 0) return Optional.empty();
+        return findFinding(id);
+    }
+
+    public AuditRunView run(long id) {
+        List<AuditRunView> rows = jdbc.query("SELECT id, trigger_type, requested_by, started_at, finished_at, records_scanned,"
+                        + " deterministic_findings, ai_findings, ai_status, ai_model, ai_message"
+                        + " FROM match_audit_run WHERE id = ?", (rs, n) -> mapRun(rs), id);
+        if (rows.isEmpty()) throw AuditException.notFound("audit run " + id + " not found");
+        return rows.get(0);
+    }
+
+    public AuditRunPage listRuns(Integer page, Integer size) {
+        int p = page == null || page < 0 ? 0 : page;
+        int s = size == null || size <= 0 ? 20 : Math.min(size, MAX_PAGE_SIZE);
+        Long total = jdbc.queryForObject("SELECT count(*) FROM match_audit_run", Long.class);
+        long totalElements = total == null ? 0 : total;
+        int totalPages = totalElements == 0 ? 0 : (int) ((totalElements + s - 1) / s);
+        List<AuditRunView> rows = new ArrayList<>(jdbc.query("SELECT id, trigger_type, requested_by, started_at, finished_at,"
+                        + " records_scanned, deterministic_findings, ai_findings, ai_status, ai_model, ai_message"
+                        + " FROM match_audit_run ORDER BY id DESC LIMIT ? OFFSET ?",
+                (rs, n) -> mapRun(rs), s, (long) p * s));
+        return new AuditRunPage(rows, p, s, totalElements, totalPages);
+    }
+
+    public java.util.Map<String, Integer> countsForRun(long runId) {
+        return jdbc.queryForObject("SELECT count(*) FILTER (WHERE source = 'DETERMINISTIC') AS det,"
+                        + " count(*) FILTER (WHERE source = 'AI') AS ai FROM match_audit_finding WHERE run_id = ?",
+                (rs, n) -> java.util.Map.of("det", rs.getInt("det"), "ai", rs.getInt("ai")), runId);
+    }
 }
