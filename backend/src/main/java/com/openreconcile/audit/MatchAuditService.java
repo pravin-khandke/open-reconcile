@@ -28,4 +28,35 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class MatchAuditService {
+    private static final Logger log = LoggerFactory.getLogger(MatchAuditService.class);
+    static final String AI_SKIPPED = "SKIPPED";
+    static final String AI_DISABLED = "DISABLED";
+    static final String AI_UNAVAILABLE = "UNAVAILABLE";
+    static final String AI_DONE = "DONE";
+    static final String AI_FAILED = "FAILED";
+
+    private final JdbcTemplate jdbc;
+    private final SettingsService settings;
+    private final RuleRegistry rules;
+    private final MatchAuditRepository repo;
+    private final AiMatchAuditor aiAuditor;
+    private final AiAvailability aiAvailability;
+    private final AuditService audit;
+    private volatile Clock clock = Clock.systemUTC();
+
+    public MatchAuditService(JdbcTemplate jdbc, SettingsService settings, RuleRegistry rules, MatchAuditRepository repo,
+                             AiMatchAuditor aiAuditor, AiAvailability aiAvailability, AuditService audit) {
+        this.jdbc = jdbc;
+        this.settings = settings;
+        this.rules = rules;
+        this.repo = repo;
+        this.aiAuditor = aiAuditor;
+        this.aiAvailability = aiAvailability;
+        this.audit = audit;
+    }
+
+    /** Test seam for the audit date used by the future dated rule. */
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
 }
