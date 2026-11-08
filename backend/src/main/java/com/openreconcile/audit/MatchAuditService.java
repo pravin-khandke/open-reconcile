@@ -59,4 +59,68 @@ public class MatchAuditService {
     void setClock(Clock clock) {
         this.clock = clock;
     }
+
+    /**
+     * Evaluates every deterministic rule over the active matches and, when requested and enabled, the
+     * AI audit. Returns the run summary and the findings touched by the run.
+     */
+    public AuditRunResult run(String actor, boolean includeAi) {
+        long runId = repo.createRun("MANUAL", actor);
+        String aiStatus = AI_SKIPPED;
+        String aiModel = null;
+        String aiMessage = null;
+        int records = 0;
+        try {
+            List<MatchSnapshot> active = loadActiveSnapshots();
+            records = active.size();
+            AuditContext ctx = new AuditContext(active, LocalDate.now(clock));
+            List<FindingDraft> det = new ArrayList<>();
+            for (DeterministicRule rule : rules.rules()) {
+                List<FindingDraft> found = rule.evaluate(ctx);
+                if (found != null) det.addAll(found);
+            }
+            repo.upsertFindings(runId, det);
+
+            if (!includeAi) {
+                aiStatus = AI_SKIPPED;
+                aiMessage = "AI audit not requested";
+            } else if (!"true".equals(settings.get(SettingKey.AI_AUDIT_ENABLED))) {
+                aiStatus = AI_DISABLED;
+                aiMessage = "AI audit is switched off in the settings";
+            } else if (aiAvailability.unavailableReason() != null) {
+                aiStatus = AI_UNAVAILABLE;
+                aiMessage = aiAvailability.unavailableReason();
+            } else if (active.isEmpty()) {
+                aiStatus = AI_SKIPPED;
+                aiMessage = "no active matches to review";
+            } else {
+                aiModel = aiAvailability.model();
+                try {
+                    int max = Math.max(1, settings.getInt(SettingKey.AI_AUDIT_MAX_RECORDS));
+                    List<MatchSnapshot> subset = active.stream()
+                            .sorted(Comparator.comparingLong(MatchSnapshot::historyId).reversed())
+                            .limit(max)
+                            .sorted(Comparator.comparingLong(MatchSnapshot::historyId))
+                            .toList();
+                    List<FindingDraft> ai = aiAuditor.audit(subset);
+                    repo.upsertFindings(runId, ai == null ? List.of() : ai);
+                    aiStatus = AI_DONE;
+                    aiMessage = subset.size() + " match record(s) sent to " + aiModel;
+                } catch (RuntimeException e) {
+                    aiStatus = AI_FAILED;
+                    aiMessage = safeMessage(e);
+                    log.warn("AI audit failed on run {}: {}", runId, aiMessage);
+                }
+            }
+            repo.finishRun(runId, records, aiStatus, aiModel, aiMessage);
+            return new AuditRunResult(repo.run(runId), repo.findingsForRun(runId));
+        } catch (RuntimeException e) {
+            try {
+                repo.finishRun(runId, records, aiStatus, aiModel, "audit run failed (" + e.getClass().getSimpleName() + ")");
+            } catch (RuntimeException ignored) {
+                // keep the original error
+            }
+            throw e;
+        }
+    }
 }
