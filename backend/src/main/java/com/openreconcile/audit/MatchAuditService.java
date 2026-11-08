@@ -123,4 +123,48 @@ public class MatchAuditService {
             throw e;
         }
     }
+
+    public FindingPage findings(FindingStatus status, Long runId, Integer page, Integer size) {
+        return repo.listFindings(status, runId, page, size);
+    }
+
+    public AuditRunPage runs(Integer page, Integer size) {
+        return repo.listRuns(page, size);
+    }
+
+    public AuditRunResult runResult(long runId) {
+        return new AuditRunResult(repo.run(runId), repo.findingsForRun(runId));
+    }
+
+    public FindingView resolve(long findingId, FindingStatus status, String note, String actor) {
+        if (status != FindingStatus.ACKNOWLEDGED && status != FindingStatus.DISMISSED) {
+            throw AuditException.badRequest("a finding can only be acknowledged or dismissed");
+        }
+        FindingView current = repo.findFinding(findingId)
+                .orElseThrow(() -> AuditException.notFound("audit finding " + findingId + " not found"));
+        if (!FindingStatus.OPEN.name().equals(current.status())) {
+            throw AuditException.conflict("ALREADY_RESOLVED", "audit finding " + findingId + " is already "
+                    + current.status().toLowerCase(Locale.ROOT));
+        }
+        String clean = cleanNote(note);
+        FindingView updated = repo.resolve(findingId, status, actor, clean)
+                .orElseThrow(() -> AuditException.conflict("ALREADY_RESOLVED",
+                        "audit finding " + findingId + " was resolved by someone else, reload it"));
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("status", status.name());
+        detail.put("ruleCode", updated.ruleCode());
+        detail.put("severity", updated.severity());
+        if (clean != null) detail.put("note", clean);
+        audit.record(actor, "AUDIT_FINDING_" + status.name(), "audit_finding", String.valueOf(findingId),
+                com.openreconcile.admin.AuditDetails.of()
+                        .put("status", status.name()).put("ruleCode", updated.ruleCode())
+                        .put("severity", updated.severity()).put("note", clean).json());
+        return updated;
+    }
+
+    public List<RuleInfo> rulesCatalog() {
+        List<RuleInfo> out = new ArrayList<>();
+        for (DeterministicRule r : rules.rules()) out.add(new RuleInfo(r.code(), r.title()));
+        return out;
+    }
 }
