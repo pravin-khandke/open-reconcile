@@ -167,4 +167,48 @@ public class MatchAuditService {
         for (DeterministicRule r : rules.rules()) out.add(new RuleInfo(r.code(), r.title()));
         return out;
     }
+
+    /** Latest snapshot of every proposal whose latest event represents a live or approved match. */
+    List<MatchSnapshot> loadActiveSnapshots() {
+        List<Object[]> rows = jdbc.query(
+                "SELECT DISTINCT ON (proposal_id) id, payload::text FROM match_history"
+                        + " WHERE proposal_id IS NOT NULL ORDER BY proposal_id, id DESC",
+                (rs, n) -> new Object[] {rs.getLong(1), rs.getString(2)});
+        List<MatchSnapshot> active = new ArrayList<>();
+        for (Object[] row : rows) {
+            long id = (Long) row[0];
+            MatchSnapshot m = MatchSnapshot.fromPayload(id, (String) row[1]).orElse(null);
+            if (m == null || m.event() == null) continue;
+            MatchEvent event;
+            try {
+                event = MatchEvent.valueOf(m.event().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                continue;
+            }
+            if (!event.isActiveMatch()) continue;
+            if (event == MatchEvent.UNLINKED && m.extras().path("result").asText("").startsWith("payment sent back")) {
+                continue;
+            }
+            active.add(m);
+        }
+        active.sort(Comparator.comparingLong(MatchSnapshot::historyId));
+        return active;
+    }
+
+    private static String cleanNote(String note) {
+        if (note == null) return null;
+        String t = note.trim();
+        if (t.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) {
+            throw AuditException.badRequest("note must not contain control characters");
+        }
+        if (t.length() > 500) throw AuditException.badRequest("note is too long, the limit is 500 characters");
+        return t.isEmpty() ? null : t;
+    }
+
+    private static String safeMessage(RuntimeException e) {
+        String m = e.getMessage();
+        if (m == null || m.isBlank()) m = e.getClass().getSimpleName();
+        m = m.replaceAll("[\\r\\n]+", " ");
+        return m.length() <= 500 ? m : m.substring(0, 500);
+    }
 }
