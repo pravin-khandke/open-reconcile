@@ -70,4 +70,59 @@ public class AuditController {
     public List<RuleInfo> rules() {
         return audit.rulesCatalog();
     }
+
+    @PostMapping(value = "/runs", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @RequireAjaxHeader(multipart = false)
+    public AuditRunResult run(@RequestBody(required = false) JsonNode body, Authentication auth) {
+        boolean includeAi = true;
+        if (body != null && !body.isNull()) {
+            if (!body.isObject()) throw AuditException.badRequest("request body must be a JSON object");
+            Iterator<Map.Entry<String, JsonNode>> fields = body.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> e = fields.next();
+                if (!"useAi".equals(e.getKey())) throw AuditException.badRequest("unknown request field " + e.getKey());
+                if (!e.getValue().isBoolean()) throw AuditException.badRequest("useAi must be true or false");
+                includeAi = e.getValue().asBoolean();
+            }
+        }
+        return audit.run(auth.getName(), includeAi);
+    }
+
+    @PostMapping(value = "/findings/{id}/acknowledge", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @RequireAjaxHeader(multipart = false)
+    public FindingView acknowledge(@PathVariable("id") long id, @RequestBody(required = false) JsonNode body,
+                                   Authentication auth) {
+        return audit.resolve(id, FindingStatus.ACKNOWLEDGED, note(body), auth.getName());
+    }
+
+    @PostMapping(value = "/findings/{id}/dismiss", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @RequireAjaxHeader(multipart = false)
+    public FindingView dismiss(@PathVariable("id") long id, @RequestBody(required = false) JsonNode body,
+                               Authentication auth) {
+        return audit.resolve(id, FindingStatus.DISMISSED, note(body), auth.getName());
+    }
+
+    private static String note(JsonNode body) {
+        if (body == null || body.isNull()) return null;
+        if (!body.isObject()) throw AuditException.badRequest("request body must be a JSON object");
+        Iterator<String> names = body.fieldNames();
+        String note = null;
+        while (names.hasNext()) {
+            String name = names.next();
+            if (!"note".equals(name)) throw AuditException.badRequest("unknown request field " + name);
+            JsonNode v = body.get(name);
+            if (!v.isNull() && !v.isTextual()) throw AuditException.badRequest("note must be text");
+            note = v.isNull() ? null : v.asText();
+        }
+        return note;
+    }
+
+    private static FindingStatus parseStatus(String status) {
+        if (status == null || status.isBlank()) return null;
+        try {
+            return FindingStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw AuditException.badRequest("unknown finding status " + status);
+        }
+    }
 }
