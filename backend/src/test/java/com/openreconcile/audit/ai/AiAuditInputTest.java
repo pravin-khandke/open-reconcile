@@ -34,4 +34,29 @@ class AiAuditInputTest {
         assertThat(m.path("confirmation").path("overpayment").asBoolean()).isFalse();
         assertThat(m.path("settings").path("dateWindowDays").asInt()).isEqualTo(30);
     }
+
+    @Test
+    void long_narration_is_shortened() throws Exception {
+        MatchSnapshot m = TestSnapshots.from(cleanApproved()).payment(new SnapshotPayment(1, "STATEMENT",
+                new BigDecimal("100.0000"), "USD", LocalDate.of(2025, 1, 15), null, null, null, "Acme Traders",
+                "N".repeat(900), "APPROVED", false, true, false, Set.of("amount"), "alice")).build();
+        JsonNode root = JSON.readTree(AiAuditInput.json(List.of(m)));
+        JsonNode p = root.get(0).path("payments").get(0);
+        assertThat(p.path("narration").asText()).hasSize(300);
+        assertThat(p.path("lowOcrFields").get(0).asText()).isEqualTo("amount");
+    }
+
+    @Test
+    void empty_input_is_an_empty_array() {
+        assertThat(AiAuditInput.json(List.of())).isEqualTo("[]");
+    }
+
+    @Test
+    void confirmation_flags_are_carried() throws Exception {
+        MatchSnapshot m = TestSnapshots.from(cleanApproved()).confirmedOverpayment(true).acknowledgedLowConfidence(true).build();
+        JsonNode c = JSON.readTree(AiAuditInput.json(List.of(m))).get(0).path("confirmation");
+        assertThat(c.path("overpayment").asBoolean()).isTrue();
+        assertThat(c.path("lowConfidenceAcknowledged").asBoolean()).isTrue();
+        assertThat(c.path("underpayment").asBoolean()).isFalse();
+    }
 }
