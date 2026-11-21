@@ -56,4 +56,50 @@ class AiAuditParserTest {
         String answer = "{\"findings\":[{\"ruleCode\":\"X\",\"proposalId\":1,\"paymentId\":77,\"detail\":\"bad\"}]}";
         assertThat(AiAuditParser.parse(answer, List.of(clean))).isEmpty();
     }
+
+    @Test
+    void resolves_by_payment_id_when_no_proposal_is_given() {
+        List<FindingDraft> out = AiAuditParser.parse(
+                "{\"findings\":[{\"ruleCode\":\"X\",\"paymentId\":1,\"detail\":\"suspicious\"}]}", List.of(clean));
+        assertThat(out).singleElement().satisfies(f -> {
+            assertThat(f.proposalId()).isEqualTo(1L);
+            assertThat(f.paymentId()).isEqualTo(1L);
+        });
+    }
+
+    @Test
+    void an_invoice_not_in_the_snapshot_is_dropped_but_the_finding_is_kept() {
+        List<FindingDraft> out = AiAuditParser.parse(
+                "{\"findings\":[{\"ruleCode\":\"X\",\"proposalId\":1,\"invoiceId\":55,\"detail\":\"bad\"}]}",
+                List.of(clean));
+        assertThat(out).singleElement().satisfies(f -> assertThat(f.invoiceId()).isNull());
+    }
+
+    @Test
+    void unknown_severity_falls_back_to_warning() {
+        List<FindingDraft> out = AiAuditParser.parse(
+                "{\"findings\":[{\"ruleCode\":\"X\",\"proposalId\":1,\"severity\":\"panic\",\"detail\":\"bad\"}]}",
+                List.of(clean));
+        assertThat(out).singleElement().extracting(FindingDraft::severity).isEqualTo(AuditSeverity.WARNING);
+    }
+
+    @Test
+    void duplicate_findings_are_removed() {
+        String answer = "{\"findings\":["
+                + "{\"ruleCode\":\"X\",\"proposalId\":1,\"title\":\"Same\",\"detail\":\"one\"},"
+                + "{\"ruleCode\":\"X\",\"proposalId\":1,\"title\":\"Same\",\"detail\":\"two\"}]}";
+        assertThat(AiAuditParser.parse(answer, List.of(clean))).hasSize(1);
+    }
+
+    @Test
+    void at_most_twenty_findings_are_kept() {
+        StringBuilder sb = new StringBuilder("{\"findings\":[");
+        for (int i = 0; i < 25; i++) {
+            if (i > 0) sb.append(',');
+            sb.append("{\"ruleCode\":\"R").append(i).append("\",\"proposalId\":1,\"title\":\"Case ").append(i)
+                    .append("\",\"detail\":\"detail ").append(i).append("\"}");
+        }
+        sb.append("]}");
+        assertThat(AiAuditParser.parse(sb.toString(), List.of(clean))).hasSize(20);
+    }
 }
