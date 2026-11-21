@@ -102,4 +102,34 @@ class AiAuditParserTest {
         sb.append("]}");
         assertThat(AiAuditParser.parse(sb.toString(), List.of(clean))).hasSize(20);
     }
+
+    @Test
+    void long_text_is_capped() {
+        String answer = "{\"findings\":[{\"ruleCode\":\"X\",\"proposalId\":1,\"title\":\"" + "t".repeat(400)
+                + "\",\"detail\":\"" + "d".repeat(2500) + "\"}]}";
+        FindingDraft f = AiAuditParser.parse(answer, List.of(clean)).get(0);
+        assertThat(f.title()).hasSize(255);
+        assertThat(f.detail()).hasSize(2000);
+    }
+
+    @Test
+    void markdown_fences_around_the_object_are_tolerated() {
+        String answer = "```json\n{\"findings\":[{\"ruleCode\":\"X\",\"proposalId\":1,\"detail\":\"bad\"}]}\n```";
+        assertThat(AiAuditParser.parse(answer, List.of(clean))).hasSize(1);
+    }
+
+    @Test
+    void empty_findings_are_valid() {
+        assertThat(AiAuditParser.parse("{\"findings\":[]}", List.of(clean))).isEmpty();
+    }
+
+    @Test
+    void an_answer_without_an_object_or_findings_list_is_refused() {
+        assertThatThrownBy(() -> AiAuditParser.parse("no json", List.of(clean))).isInstanceOf(AiCallException.class);
+        assertThatThrownBy(() -> AiAuditParser.parse("{\"result\":\"ok\"}", List.of(clean)))
+                .isInstanceOf(AiCallException.class).hasMessageContaining("no findings list");
+        assertThatThrownBy(() -> AiAuditParser.parse("{\"findings\": [oops}", List.of(clean)))
+                .isInstanceOf(AiCallException.class).hasMessageContaining("not valid JSON");
+        assertThatThrownBy(() -> AiAuditParser.parse(null, List.of(clean))).isInstanceOf(AiCallException.class);
+    }
 }
