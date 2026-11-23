@@ -49,4 +49,36 @@ class MatchAuditServiceTest extends AuditTestBase {
         assertThat(result.run().aiFindings()).isZero();
         assertThat(result.run().aiStatus()).isEqualTo("SKIPPED");
     }
+
+    @Test
+    void findings_are_stored_as_open_and_listed_most_serious_first() {
+        seedAnomaly();
+        audit.run("alice", false);
+        FindingPage page = audit.findings(FindingStatus.OPEN, null, 0, 20);
+        assertThat(page.totalElements()).isEqualTo(3);
+        assertThat(page.content().get(0).severity()).isEqualTo("CRITICAL");
+        assertThat(page.content()).allSatisfy(f -> {
+            assertThat(f.status()).isEqualTo("OPEN");
+            assertThat(f.timesSeen()).isEqualTo(1);
+            assertThat(f.proposalId()).isNotNull();
+            assertThat(f.historyId()).isNotNull();
+        });
+    }
+
+    @Test
+    void repeated_runs_update_the_same_findings_instead_of_duplicating() {
+        seedAnomaly();
+        AuditRunResult first = audit.run("alice", false);
+        long firstId = first.findings().get(0).id();
+        AuditRunResult second = audit.run("bob", false);
+        assertThat(second.findings()).hasSize(first.findings().size());
+        FindingView again = second.findings().stream().filter(f -> f.id() == firstId).findFirst().orElseThrow();
+        assertThat(again.timesSeen()).isEqualTo(2);
+        assertThat(again.lastSeenAt()).isAfterOrEqualTo(again.createdAt());
+        assertThat(audit.findings(FindingStatus.OPEN, null, 0, 20).totalElements()).isEqualTo(first.findings().size());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM match_audit_run", Integer.class)).isEqualTo(2);
+        AuditRunPage runs = audit.runs(0, 10);
+        assertThat(runs.content()).hasSize(2);
+        assertThat(runs.content().get(0).requestedBy()).isEqualTo("bob");
+    }
 }
