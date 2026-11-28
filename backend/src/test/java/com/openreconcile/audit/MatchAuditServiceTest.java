@@ -114,4 +114,45 @@ class MatchAuditServiceTest extends AuditTestBase {
         assertThat(audit.findings(FindingStatus.DISMISSED, null, 0, 20).totalElements()).isEqualTo(1);
         assertThat(audit.findings(FindingStatus.OPEN, null, 0, 20).totalElements()).isEqualTo(1);
     }
+
+    @Test
+    void resolving_validates_the_finding_the_status_and_the_note() {
+        seedAnomaly();
+        long id = audit.run("alice", false).findings().get(0).id();
+        assertThatThrownBy(() -> audit.resolve(999999, FindingStatus.DISMISSED, null, "rita"))
+                .isInstanceOfSatisfying(AuditException.class, e -> assertThat(e.status().value()).isEqualTo(404));
+        assertThatThrownBy(() -> audit.resolve(id, FindingStatus.OPEN, null, "rita"))
+                .isInstanceOfSatisfying(AuditException.class, e -> assertThat(e.status().value()).isEqualTo(400));
+        assertThatThrownBy(() -> audit.resolve(id, FindingStatus.DISMISSED, "bad\u0007note", "rita"))
+                .isInstanceOfSatisfying(AuditException.class, e -> assertThat(e.status().value()).isEqualTo(400));
+        assertThatThrownBy(() -> audit.resolve(id, FindingStatus.DISMISSED, "x".repeat(501), "rita"))
+                .isInstanceOfSatisfying(AuditException.class, e -> assertThat(e.status().value()).isEqualTo(400));
+    }
+
+    @Test
+    void rules_catalog_lists_every_deterministic_rule() {
+        List<RuleInfo> rules = audit.rulesCatalog();
+        assertThat(rules).hasSizeGreaterThanOrEqualTo(20);
+        assertThat(rules).extracting(RuleInfo::code).contains("AMOUNT_MISMATCH", "CURRENCY_MISMATCH",
+                "DUPLICATE_PAYMENT", "INVOICE_OVER_ALLOCATED", "LOW_OCR_CONFIDENCE");
+        assertThat(rules).allSatisfy(r -> {
+            assertThat(r.code()).matches("[A-Z_]+");
+            assertThat(r.title()).isNotBlank();
+        });
+    }
+
+    @Test
+    void a_future_dated_payment_is_flagged_using_the_audit_clock() {
+        long customer = customer("Acme Traders");
+        long invoice = invoice(customer, "INV-1", "100.0000", "USD");
+        long payment = payment("100.0000", "USD", "Acme Traders", DAY.plusDays(1), "UTR-FUTURE", true, false, false);
+        proposeExact(payment, invoice, "100.0000");
+        audit.setClock(java.time.Clock.fixed(java.time.Instant.parse("2025-01-15T12:00:00Z"), java.time.ZoneOffset.UTC));
+        try {
+            AuditRunResult result = audit.run("alice", false);
+            assertThat(result.findings()).anySatisfy(f -> assertThat(f.ruleCode()).isEqualTo("PAYMENT_FUTURE_DATED"));
+        } finally {
+            audit.setClock(java.time.Clock.systemUTC());
+        }
+    }
 }
