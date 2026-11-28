@@ -81,4 +81,37 @@ class MatchAuditServiceTest extends AuditTestBase {
         assertThat(runs.content()).hasSize(2);
         assertThat(runs.content().get(0).requestedBy()).isEqualTo("bob");
     }
+
+    @Test
+    void acknowledging_and_dismissing_findings_is_logged_and_not_repeatable() {
+        seedAnomaly();
+        AuditRunResult result = audit.run("alice", false);
+        long critical = result.findings().get(0).id();
+        long other = result.findings().get(1).id();
+
+        FindingView ack = audit.resolve(critical, FindingStatus.ACKNOWLEDGED, "checked the currency", "rita");
+        assertThat(ack.status()).isEqualTo("ACKNOWLEDGED");
+        assertThat(ack.resolvedBy()).isEqualTo("rita");
+        assertThat(ack.resolvedAt()).isNotNull();
+        assertThat(ack.resolutionNote()).isEqualTo("checked the currency");
+        Map<String, Object> logged = jdbc.queryForMap("SELECT action, entity, entity_id, user_name, detail FROM audit_log"
+                + " WHERE action = 'AUDIT_FINDING_ACKNOWLEDGED'");
+        assertThat(logged.get("entity")).isEqualTo("audit_finding");
+        assertThat(logged.get("entity_id")).isEqualTo(String.valueOf(critical));
+        assertThat(logged.get("user_name")).isEqualTo("rita");
+        assertThat((String) logged.get("detail")).contains("checked the currency");
+
+        FindingView dismissed = audit.resolve(other, FindingStatus.DISMISSED, null, "rita");
+        assertThat(dismissed.status()).isEqualTo("DISMISSED");
+        assertThat(dismissed.resolutionNote()).isNull();
+
+        assertThatThrownBy(() -> audit.resolve(critical, FindingStatus.DISMISSED, "again", "rita"))
+                .isInstanceOfSatisfying(AuditException.class, e -> {
+                    assertThat(e.status().value()).isEqualTo(409);
+                    assertThat(e.code()).isEqualTo("ALREADY_RESOLVED");
+                });
+        assertThat(audit.findings(FindingStatus.ACKNOWLEDGED, null, 0, 20).totalElements()).isEqualTo(1);
+        assertThat(audit.findings(FindingStatus.DISMISSED, null, 0, 20).totalElements()).isEqualTo(1);
+        assertThat(audit.findings(FindingStatus.OPEN, null, 0, 20).totalElements()).isEqualTo(1);
+    }
 }
