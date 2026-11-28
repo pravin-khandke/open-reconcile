@@ -155,4 +155,37 @@ class MatchAuditServiceTest extends AuditTestBase {
             audit.setClock(java.time.Clock.systemUTC());
         }
     }
+
+    @Test
+    void run_result_can_be_read_back() {
+        seedAnomaly();
+        AuditRunResult result = audit.run("alice", false);
+        AuditRunResult loaded = audit.runResult(result.run().id());
+        assertThat(loaded.run().id()).isEqualTo(result.run().id());
+        assertThat(loaded.findings()).hasSize(result.findings().size());
+        assertThatThrownBy(() -> audit.runResult(999999))
+                .isInstanceOfSatisfying(AuditException.class, e -> assertThat(e.status().value()).isEqualTo(404));
+    }
+
+    @Test
+    void active_scan_ignores_unlinked_expired_and_unmatched_records() {
+        long[] ids = cleanApprovedMatch();
+        long payment = ids[0];
+        review.reopen(payment, version(payment), "rita");
+        review.unmatched(payment, new com.openreconcile.review.ReviewModels.UnmatchedRequest(version(payment), "wrong"), "rita");
+        assertThat(audit.run("alice", false).run().recordsScanned()).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(DISTINCT event) FROM match_history WHERE proposal_id = ?",
+                Integer.class, ids[2])).isGreaterThanOrEqualTo(4);
+    }
+
+    @Test
+    void settings_thresholds_change_the_rules_for_new_snapshots() {
+        long customer = customer("Acme Traders");
+        long invoice = invoice(customer, "INV-1", "100.0000", "USD");
+        long payment = payment("100.0000", "USD", "Acme Traders");
+        settings.apply(Map.of("CONFIDENCE_LOW", "0.40"), "test");
+        propose(payment, invoice, "100.0000", MatchCase.EXACT, "0", 0.50);
+        assertThat(audit.run("alice", false).findings()).extracting(FindingView::ruleCode)
+                .doesNotContain("LOW_CONFIDENCE_MATCH");
+    }
 }
