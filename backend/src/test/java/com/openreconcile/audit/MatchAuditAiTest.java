@@ -20,4 +20,60 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 class MatchAuditAiTest extends AuditTestBase {
     @MockitoBean AiMatchAuditor aiAuditor;
+    @MockitoBean AiAvailability aiAvailability;
+
+    @Test
+    void ai_off_in_settings_is_disabled_and_never_calls_the_model() {
+        cleanApprovedMatch();
+        AuditRunResult result = audit.run("alice", true);
+        assertThat(result.run().aiStatus()).isEqualTo("DISABLED");
+        assertThat(result.run().aiMessage()).contains("switched off");
+        assertThat(result.run().aiModel()).isNull();
+        verifyNoInteractions(aiAuditor, aiAvailability);
+    }
+
+    @Test
+    void without_an_api_key_the_ai_audit_is_unavailable() {
+        cleanApprovedMatch();
+        settings.apply(Map.of(SettingKey.AI_AUDIT_ENABLED.name(), "true"), "test");
+        when(aiAvailability.unavailableReason()).thenReturn("the AI model is not configured (set AI_API_KEY)");
+        AuditRunResult result = audit.run("alice", true);
+        assertThat(result.run().aiStatus()).isEqualTo("UNAVAILABLE");
+        assertThat(result.run().aiMessage()).contains("AI_API_KEY");
+        assertThat(result.run().aiModel()).isNull();
+        verifyNoInteractions(aiAuditor);
+    }
+
+    @Test
+    void when_enabled_the_ai_auditor_runs_and_its_findings_are_stored_as_ai() {
+        cleanApprovedMatch();
+        settings.apply(Map.of(SettingKey.AI_AUDIT_ENABLED.name(), "true"), "test");
+        when(aiAvailability.unavailableReason()).thenReturn(null);
+        when(aiAvailability.model()).thenReturn("test-model");
+        when(aiAuditor.audit(anyList())).thenAnswer(inv -> {
+            List<MatchSnapshot> records = inv.getArgument(0);
+            MatchSnapshot m = records.get(0);
+            return List.of(FindingDraft.ai("AI_ODD_MATCH", AuditSeverity.CRITICAL, m, 1L, 10L,
+                    "Odd match", "the model thinks this is odd", Map.of("aiConfidence", 0.77)));
+        });
+
+        AuditRunResult result = audit.run("alice", true);
+
+        assertThat(result.run().aiStatus()).isEqualTo("DONE");
+        assertThat(result.run().aiModel()).isEqualTo("test-model");
+        assertThat(result.run().aiMessage()).contains("1 match record(s) sent to test-model");
+        assertThat(result.run().aiFindings()).isEqualTo(1);
+        assertThat(result.run().deterministicFindings()).isZero();
+        assertThat(result.findings()).singleElement().satisfies(f -> {
+            assertThat(f.source()).isEqualTo("AI");
+            assertThat(f.ruleCode()).isEqualTo("AI_ODD_MATCH");
+            assertThat(f.severity()).isEqualTo("CRITICAL");
+            assertThat(f.evidence().path("aiConfidence").asDouble()).isEqualTo(0.77);
+        });
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<MatchSnapshot>> sent = ArgumentCaptor.forClass(List.class);
+        verify(aiAuditor).audit(sent.capture());
+        assertThat(sent.getValue()).hasSize(1);
+        assertThat(sent.getValue().get(0).proposalId()).isNotNull();
+    }
 }
