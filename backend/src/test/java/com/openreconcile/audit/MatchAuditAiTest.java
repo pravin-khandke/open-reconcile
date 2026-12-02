@@ -102,4 +102,44 @@ class MatchAuditAiTest extends AuditTestBase {
         List<Long> latest = jdbc.queryForList("SELECT id FROM match_history ORDER BY id DESC LIMIT 2", Long.class);
         assertThat(sent.getValue()).extracting(MatchSnapshot::historyId).containsExactlyInAnyOrderElementsOf(latest);
     }
+
+    @Test
+    void an_ai_failure_is_recorded_on_the_run_and_deterministic_findings_survive() {
+        long customer = customer("Acme Traders");
+        long invoice = invoice(customer, "INV-1", "100.0000", "USD");
+        long payment = payment("100.0000", "USD", "Wrong Person");
+        propose(payment, invoice, "100.0000", MatchCase.EXACT, "0", 0.50);
+        settings.apply(Map.of(SettingKey.AI_AUDIT_ENABLED.name(), "true"), "test");
+        when(aiAvailability.unavailableReason()).thenReturn(null);
+        when(aiAvailability.model()).thenReturn("test-model");
+        when(aiAuditor.audit(anyList())).thenThrow(new AiCallException("the AI model call failed (TimeoutException)"));
+
+        AuditRunResult result = audit.run("alice", true);
+
+        assertThat(result.run().aiStatus()).isEqualTo("FAILED");
+        assertThat(result.run().aiMessage()).contains("model call failed");
+        assertThat(result.run().aiFindings()).isZero();
+        assertThat(result.run().deterministicFindings()).isPositive();
+        assertThat(result.findings()).allSatisfy(f -> assertThat(f.source()).isEqualTo("DETERMINISTIC"));
+    }
+
+    @Test
+    void explicitly_not_requesting_ai_overrides_the_enabled_setting() {
+        cleanApprovedMatch();
+        settings.apply(Map.of(SettingKey.AI_AUDIT_ENABLED.name(), "true"), "test");
+        AuditRunResult result = audit.run("alice", false);
+        assertThat(result.run().aiStatus()).isEqualTo("SKIPPED");
+        verify(aiAuditor, never()).audit(anyList());
+        verifyNoInteractions(aiAvailability);
+    }
+
+    @Test
+    void no_active_matches_skips_the_ai_call() {
+        settings.apply(Map.of(SettingKey.AI_AUDIT_ENABLED.name(), "true"), "test");
+        when(aiAvailability.unavailableReason()).thenReturn(null);
+        AuditRunResult result = audit.run("alice", true);
+        assertThat(result.run().aiStatus()).isEqualTo("SKIPPED");
+        assertThat(result.run().aiMessage()).contains("no active matches");
+        verifyNoInteractions(aiAuditor);
+    }
 }
