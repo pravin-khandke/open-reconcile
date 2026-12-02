@@ -76,4 +76,30 @@ class MatchAuditAiTest extends AuditTestBase {
         assertThat(sent.getValue()).hasSize(1);
         assertThat(sent.getValue().get(0).proposalId()).isNotNull();
     }
+
+    @Test
+    void ai_record_limit_sends_only_the_latest_matches() {
+        for (int i = 0; i < 3; i++) {
+            long customer = customer("Acme Traders");
+            long invoice = invoice(customer, "INV-" + i, "100.0000", "USD");
+            long payment = payment("100.0000", "USD", "Acme Traders");
+            proposeExact(payment, invoice, "100.0000");
+        }
+        settings.apply(Map.of(SettingKey.AI_AUDIT_ENABLED.name(), "true",
+                SettingKey.AI_AUDIT_MAX_RECORDS.name(), "2"), "test");
+        when(aiAvailability.unavailableReason()).thenReturn(null);
+        when(aiAvailability.model()).thenReturn("test-model");
+        when(aiAuditor.audit(anyList())).thenReturn(List.of());
+
+        AuditRunResult result = audit.run("alice", true);
+
+        assertThat(result.run().aiStatus()).isEqualTo("DONE");
+        assertThat(result.run().aiMessage()).contains("2 match record(s)");
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<MatchSnapshot>> sent = ArgumentCaptor.forClass(List.class);
+        verify(aiAuditor).audit(sent.capture());
+        assertThat(sent.getValue()).hasSize(2);
+        List<Long> latest = jdbc.queryForList("SELECT id FROM match_history ORDER BY id DESC LIMIT 2", Long.class);
+        assertThat(sent.getValue()).extracting(MatchSnapshot::historyId).containsExactlyInAnyOrderElementsOf(latest);
+    }
 }
