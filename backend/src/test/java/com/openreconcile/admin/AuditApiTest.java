@@ -57,4 +57,47 @@ class AuditApiTest extends AdminTestBase {
                 List.of(new MatchProposal.ProposedAllocation(paymentId, invoice, new BigDecimal("100.0000"))),
                 MatchCase.EXACT, BigDecimal.ZERO, 0.50, List.of("evidence line"), false)));
     }
+
+    @Test
+    void audit_endpoints_need_a_session_and_reviewers_can_use_them() throws Exception {
+        seedMatch();
+        mvc.perform(get("/api/audit/history")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/audit/rules")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/audit/findings")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/audit/runs")).andExpect(status().isUnauthorized());
+
+        MockHttpSession reviewer = login("rita", Role.REVIEWER);
+        mvc.perform(get("/api/audit/history").session(reviewer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].event").value("PROPOSED"))
+                .andExpect(jsonPath("$.content[0].paymentIds[0]").value(paymentId))
+                .andExpect(jsonPath("$.content[0].source").value("MATCHING_JOB"));
+        mvc.perform(get("/api/audit/rules").session(reviewer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(20)))
+                .andExpect(jsonPath("$[?(@.code == 'CURRENCY_MISMATCH')]").exists());
+    }
+
+    @Test
+    void history_filters_by_payment_proposal_invoice_and_event() throws Exception {
+        seedMatch();
+        long proposalId = jdbc.queryForObject("SELECT id FROM proposal", Long.class);
+        MockHttpSession reviewer = login("rita", Role.REVIEWER);
+        long historyId = jdbc.queryForObject("SELECT id FROM match_history", Long.class);
+
+        mvc.perform(get("/api/audit/history?paymentId=" + paymentId).session(reviewer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+        mvc.perform(get("/api/audit/history?proposalId=" + proposalId + "&event=PROPOSED").session(reviewer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+        mvc.perform(get("/api/audit/history?event=APPROVED").session(reviewer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        mvc.perform(get("/api/audit/history/" + historyId).session(reviewer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.id").value(historyId))
+                .andExpect(jsonPath("$.payload.event").value("PROPOSED"))
+                .andExpect(jsonPath("$.payload.payments[0].id").value(paymentId))
+                .andExpect(jsonPath("$.payload.invoices[0].number").value("INV-1"))
+                .andExpect(jsonPath("$.payload.extras").exists());
+    }
 }
