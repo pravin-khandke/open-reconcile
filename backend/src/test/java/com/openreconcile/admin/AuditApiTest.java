@@ -100,4 +100,37 @@ class AuditApiTest extends AdminTestBase {
                 .andExpect(jsonPath("$.payload.invoices[0].number").value("INV-1"))
                 .andExpect(jsonPath("$.payload.extras").exists());
     }
+
+    @Test
+    void running_the_audit_returns_findings_and_stores_the_run() throws Exception {
+        seedMatch();
+        MockHttpSession reviewer = login("rita", Role.REVIEWER);
+        MvcResult result = mvc.perform(post("/api/audit/runs").session(reviewer)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.run.recordsScanned").value(1))
+                .andExpect(jsonPath("$.run.aiStatus").value("DISABLED"))
+                .andExpect(jsonPath("$.run.aiFindings").value(0))
+                .andExpect(jsonPath("$.run.requestedBy").value("rita"))
+                .andExpect(jsonPath("$.findings[?(@.ruleCode == 'CURRENCY_MISMATCH')]").exists())
+                .andExpect(jsonPath("$.findings[?(@.ruleCode == 'LOW_CONFIDENCE_MATCH')]").exists())
+                .andReturn();
+        JsonNode body = body(result);
+        long runId = body.path("run").path("id").asLong();
+        assertThat(body.path("findings").size()).isEqualTo(body.path("run").path("deterministicFindings").asInt());
+
+        mvc.perform(get("/api/audit/runs").session(reviewer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(runId));
+        mvc.perform(get("/api/audit/runs/" + runId).session(reviewer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.run.id").value(runId))
+                .andExpect(jsonPath("$.findings.length()").value(body.path("findings").size()));
+        mvc.perform(get("/api/audit/findings?status=OPEN&runId=" + runId).session(reviewer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(body.path("findings").size()))
+                .andExpect(jsonPath("$.content[0].severity").value("CRITICAL"));
+    }
 }
