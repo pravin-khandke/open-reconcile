@@ -180,4 +180,46 @@ class AuditApiTest extends AdminTestBase {
         mvc.perform(get("/api/audit/history/999999").session(reviewer)).andExpect(status().isNotFound());
         mvc.perform(get("/api/audit/runs/999999").session(reviewer)).andExpect(status().isNotFound());
     }
+
+    @Test
+    void findings_can_be_acknowledged_and_dismissed_through_the_api() throws Exception {
+        seedMatch();
+        MockHttpSession reviewer = login("rita", Role.REVIEWER);
+        MvcResult run = mvc.perform(post("/api/audit/runs").session(reviewer)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode findings = body(run).path("findings");
+        long first = findings.get(0).path("id").asLong();
+        long second = findings.get(1).path("id").asLong();
+
+        mvc.perform(post("/api/audit/findings/" + first + "/acknowledge").session(reviewer)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"note\":\"looked at it\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACKNOWLEDGED"))
+                .andExpect(jsonPath("$.resolvedBy").value("rita"))
+                .andExpect(jsonPath("$.resolutionNote").value("looked at it"))
+                .andExpect(jsonPath("$.resolvedAt").isNotEmpty());
+        mvc.perform(post("/api/audit/findings/" + first + "/dismiss").session(reviewer)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ALREADY_RESOLVED"));
+        mvc.perform(post("/api/audit/findings/" + second + "/dismiss").session(reviewer)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DISMISSED"));
+        mvc.perform(post("/api/audit/findings/" + second + "/acknowledge").session(reviewer)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"note\":5}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/audit/findings/999999/acknowledge").session(reviewer)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isNotFound());
+        assertThat(auditDetails("AUDIT_FINDING_ACKNOWLEDGED")).hasSize(1);
+        assertThat(auditDetails("AUDIT_FINDING_DISMISSED")).hasSize(1);
+    }
 }
