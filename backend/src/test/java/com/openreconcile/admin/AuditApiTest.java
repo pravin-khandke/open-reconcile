@@ -133,4 +133,51 @@ class AuditApiTest extends AdminTestBase {
                 .andExpect(jsonPath("$.totalElements").value(body.path("findings").size()))
                 .andExpect(jsonPath("$.content[0].severity").value("CRITICAL"));
     }
+
+    @Test
+    void ai_is_disabled_by_default_even_when_requested() throws Exception {
+        seedMatch();
+        MockHttpSession admin = login("boss", Role.ADMIN);
+        mvc.perform(post("/api/audit/runs").session(admin)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"useAi\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.run.aiStatus").value("DISABLED"))
+                .andExpect(jsonPath("$.run.aiMessage").value(org.hamcrest.Matchers.containsString("switched off")));
+        mvc.perform(post("/api/audit/runs").session(admin)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"useAi\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.run.aiStatus").value("SKIPPED"));
+    }
+
+    @Test
+    void state_changing_audit_calls_require_the_ajax_header() throws Exception {
+        seedMatch();
+        MockHttpSession reviewer = login("rita", Role.REVIEWER);
+        mvc.perform(post("/api/audit/runs").session(reviewer)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM match_audit_run", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM match_audit_finding", Integer.class)).isZero();
+    }
+
+    @Test
+    void run_request_is_strict_about_unknown_fields_and_types() throws Exception {
+        seedMatch();
+        MockHttpSession reviewer = login("rita", Role.REVIEWER);
+        mvc.perform(post("/api/audit/runs").session(reviewer).header("X-Requested-With", "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"useAi\":\"yes\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/audit/runs").session(reviewer).header("X-Requested-With", "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"whatever\":true}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/audit/runs").session(reviewer).header("X-Requested-With", "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON).content("[true]"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/audit/findings?status=NOPE").session(reviewer)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/audit/history?event=NOPE").session(reviewer)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/audit/history/999999").session(reviewer)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/audit/runs/999999").session(reviewer)).andExpect(status().isNotFound());
+    }
 }
