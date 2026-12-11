@@ -3,8 +3,8 @@
 // A test reads SettingKey.java and fails when a key or a default drifts apart.
 // Values are text on purpose: tolerance and thresholds are decimals and are never turned into floats.
 
-export type SettingType = 'decimal' | 'fraction' | 'int' | 'currencyList' | 'currency' | 'path' | 'mode' | 'ocrLanguage';
-export type SettingGroup = 'Matching' | 'Currencies' | 'Folders' | 'OCR' | 'Data';
+export type SettingType = 'decimal' | 'fraction' | 'int' | 'currencyList' | 'currency' | 'path' | 'mode' | 'ocrLanguage' | 'choice';
+export type SettingGroup = 'Matching' | 'Currencies' | 'Folders' | 'OCR' | 'Audit' | 'Data';
 
 export interface SettingDefinition {
   key: string;
@@ -15,10 +15,14 @@ export interface SettingDefinition {
   default: string;
   min?: number;
   max?: number;
+  /** Allowed values for a choice setting. */
+  options?: string[];
+  /** Display names for choice values, falling back to the value itself. */
+  optionLabels?: Record<string, string>;
   help: string;
 }
 
-export const SETTING_GROUPS: SettingGroup[] = ['Matching', 'Currencies', 'Folders', 'OCR', 'Data'];
+export const SETTING_GROUPS: SettingGroup[] = ['Matching', 'Currencies', 'Folders', 'OCR', 'Audit', 'Data'];
 
 const PATH_NOTE = 'The server checks this path and refuses one it cannot use.';
 
@@ -51,6 +55,14 @@ export const SETTING_DEFINITIONS: SettingDefinition[] = [
     help: 'Lowercase three letter codes joined with plus, such as eng or eng+hin.' },
   { key: 'OCR_LOW_CONFIDENCE', label: 'OCR low confidence level', group: 'OCR', type: 'fraction', default: '0.70',
     help: 'Fields read below this confidence are highlighted for review. A decimal from 0 to 1.' },
+  { key: 'OCR_ENGINE', label: 'OCR route', group: 'OCR', type: 'choice', options: ['TESSERACT', 'AI'], default: 'TESSERACT',
+    optionLabels: { TESSERACT: 'TESSERACT (local, no per page cost)', AI: 'AI (Spring AI, per page cost)' },
+    help: 'Where check pages are read. TESSERACT runs the built-in Tesseract 5 engine locally with no per page AI service cost. AI sends each page image to the configured Spring AI vision model. Both routes go through the same human review.' },
+  { key: 'AI_AUDIT_ENABLED', label: 'AI audit', group: 'Audit', type: 'choice', options: ['false', 'true'], default: 'false',
+    optionLabels: { false: 'No', true: 'Yes' },
+    help: 'When Yes, an audit run also asks the configured AI model to review matches. Deterministic rules always run without AI. Findings never change a payment.' },
+  { key: 'AI_AUDIT_MAX_RECORDS', label: 'AI audit record limit', group: 'Audit', type: 'int', default: '50', min: 1, max: 500,
+    help: 'Most recent matches sent to the AI audit in one run. A whole number from 1 to 500.' },
   { key: 'RETENTION_DAYS', label: 'Retention period', group: 'Data', type: 'int', unit: 'days', default: '365', min: 1,
     help: 'How long uploaded files and check images are kept. A whole number of at least 1.' },
 ];
@@ -108,6 +120,8 @@ export function validateSetting(d: SettingDefinition, raw: string): string | nul
       return /^[0-7]{3,4}$/.test(v) ? null : 'must be an octal file mode such as 0640';
     case 'ocrLanguage':
       return /^[a-z]{3}(\+[a-z]{3})*$/.test(v) ? null : 'must look like eng or eng+hin (lowercase 3-letter codes)';
+    case 'choice':
+      return d.options?.includes(v) ? null : `must be one of ${(d.options ?? []).join(', ')}`;
   }
 }
 
