@@ -80,12 +80,25 @@ export function Settings() {
   const field = (d: SettingDefinition) => {
     const id = `setting-${d.key}`;
     const err = errors[d.key];
+    const describedBy = `${id}-help${err ? ` ${id}-err` : ''}`;
+    const common = {
+      id,
+      'aria-invalid': err ? true : undefined,
+      'aria-describedby': describedBy,
+    };
     return (
       <div className="field" key={d.key}>
         <label htmlFor={id}>{d.label}</label>
-        <input id={id} type="text" value={values[d.key] ?? ''} autoComplete="off" spellCheck={false}
-               aria-invalid={err ? true : undefined} aria-describedby={`${id}-help${err ? ` ${id}-err` : ''}`}
-               onChange={(e) => setValues({ ...values, [d.key]: e.target.value })} />
+        {d.type === 'choice' ? (
+          <select {...common} value={values[d.key] ?? ''} onChange={(e) => setValues({ ...values, [d.key]: e.target.value })}>
+            {(d.options ?? []).map((option) => (
+              <option key={option} value={option}>{d.optionLabels?.[option] ?? option}</option>
+            ))}
+          </select>
+        ) : (
+          <input {...common} type="text" value={values[d.key] ?? ''} autoComplete="off" spellCheck={false}
+                 onChange={(e) => setValues({ ...values, [d.key]: e.target.value })} />
+        )}
         <span id={`${id}-help`} className="help">
           {d.unit ? `(${d.unit}) ` : ''}{d.help} Default: {d.default}
         </span>
