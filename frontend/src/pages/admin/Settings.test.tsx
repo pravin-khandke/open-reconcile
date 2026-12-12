@@ -52,7 +52,7 @@ describe('Settings', () => {
   it('renders_every_group_and_key', async () => {
     serve();
     await open();
-    for (const g of ['Matching', 'Currencies', 'Folders', 'OCR', 'Data']) {
+    for (const g of ['Matching', 'Currencies', 'Folders', 'OCR', 'Audit', 'Data']) {
       expect(screen.getByRole('group', { name: g })).toBeInTheDocument();
     }
     for (const d of SETTING_DEFINITIONS) expect(screen.getByLabelText(d.label)).toBeInTheDocument();
@@ -100,5 +100,32 @@ describe('Settings', () => {
     const serverKeys = [...head.matchAll(/([A-Z_]+)\("([^"]*)"\)/g)].map((m) => [m[1], m[2]]);
     expect(serverKeys.length).toBeGreaterThan(10);
     expect(SETTING_DEFINITIONS.map((d) => [d.key, d.default]).sort()).toEqual(serverKeys.sort());
+  });
+
+  it('ocr_route_is_a_select_with_the_two_routes_and_saves_the_chosen_value', async () => {
+    const mock = serve((c) => (c.method === 'PUT' ? { json: { ...DEFAULTS, OCR_ENGINE: 'AI' } } : undefined));
+    await open();
+    const select = screen.getByLabelText(/ocr route/i);
+    expect(select.tagName).toBe('SELECT');
+    expect(Array.from((select as HTMLSelectElement).options).map((o) => o.value)).toEqual(['TESSERACT', 'AI']);
+    await userEvent.selectOptions(select, 'AI');
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mock.mutating()).toHaveLength(1));
+    expect(mock.mutating()[0].body).toEqual({ OCR_ENGINE: 'AI' });
+  });
+
+  it('ai_audit_setting_is_a_choice_and_its_record_limit_is_a_number', async () => {
+    serve();
+    await open();
+    const audit = screen.getByLabelText(/^ai audit$/i);
+    expect(Array.from((audit as HTMLSelectElement).options).map((o) => o.value)).toEqual(['false', 'true']);
+    expect(screen.getByLabelText(/ai audit record limit/i)).toHaveAttribute('type', 'text');
+    expect(screen.getByText(/deterministic rules always run without ai/i)).toBeInTheDocument();
+  });
+
+  it('ocr_route_help_explains_the_cost_difference', async () => {
+    serve();
+    await open();
+    expect(screen.getByText(/no per page ai service cost/i)).toBeInTheDocument();
   });
 });
