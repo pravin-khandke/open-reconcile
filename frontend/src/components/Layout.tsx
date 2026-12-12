@@ -7,6 +7,7 @@ const COMMON: Item[] = [
   { to: '/', label: 'Review', end: true },
   { to: '/imports', label: 'Imports' },
   { to: '/export', label: 'Export' },
+  { to: '/audit', label: 'Audit' },
 ];
 const ADMIN: Item[] = [
   { to: '/admin/settings', label: 'Settings' },
