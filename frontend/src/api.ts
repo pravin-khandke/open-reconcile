@@ -1,6 +1,7 @@
 import type {
-  ApproveRequest, EditRequest, BatchPage, ExportSummary, ImportFile, ImportPage, InputProfile, InputProfileBody, LinkRequest,
-  OutputProfile, OutputProfileBody, PaymentDetail, PluginView, ProfileItem, QueuePage, ReadyCount, Status, User, UserView,
+  ApproveRequest, AuditFinding, AuditRunPage, AuditRunResult, EditRequest, BatchPage, ExportSummary, FindingPage,
+  HistoryPage, ImportFile, ImportPage, InputProfile, InputProfileBody, LinkRequest, OutputProfile, OutputProfileBody,
+  PaymentDetail, PluginView, ProfileItem, QueuePage, ReadyCount, RuleInfo, Status, User, UserView,
 } from './types';
 
 /** An error answer from the server. The message is the server's own `error` text. */
@@ -121,6 +122,15 @@ export function saveBlob(blob: Blob, fileName: string): void {
 
 const payment = (id: number) => `/api/review/payments/${id}`;
 
+function queryString(params: Record<string, string | number | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') q.set(k, String(v));
+  }
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
 export const api = {
   login: (username: string, password: string) =>
     request<User>('POST', '/api/login', { body: { username, password }, skipUnauthorizedHandler: true }),
@@ -197,4 +207,17 @@ export const api = {
   runExport: (outputProfileId: number) => request<ExportSummary>('POST', '/api/export', { body: { outputProfileId } }),
   reExport: (batchId: number, body: { outputProfileId?: number; force?: boolean }) =>
     request<ExportSummary>('POST', `/api/export/batches/${batchId}/re-export`, { body }),
+  // audit and match history
+  auditHistory: (f: { paymentId?: number; invoiceId?: number; proposalId?: number; event?: string; page?: number; size?: number } = {}) =>
+    request<HistoryPage>('GET', `/api/audit/history${queryString(f)}`),
+  auditFindings: (f: { status?: string; runId?: number; page?: number; size?: number } = {}) =>
+    request<FindingPage>('GET', `/api/audit/findings${queryString(f)}`),
+  auditRuns: (page = 0, size = 20) => request<AuditRunPage>('GET', `/api/audit/runs${queryString({ page, size })}`),
+  auditRules: () => request<RuleInfo[]>('GET', '/api/audit/rules'),
+  runAudit: (useAi?: boolean) =>
+    request<AuditRunResult>('POST', '/api/audit/runs', { body: useAi === undefined ? {} : { useAi } }),
+  acknowledgeFinding: (id: number, note?: string) =>
+    request<AuditFinding>('POST', `/api/audit/findings/${id}/acknowledge`, { body: note ? { note } : {} }),
+  dismissFinding: (id: number, note?: string) =>
+    request<AuditFinding>('POST', `/api/audit/findings/${id}/dismiss`, { body: note ? { note } : {} }),
 };
