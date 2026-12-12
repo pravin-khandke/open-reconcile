@@ -246,3 +246,98 @@ export interface ReadyCount {
   approvedPayments: number;
   approvedAllocations: number;
 }
+
+// ---- Match history and audit (see AuditController)
+
+export type MatchEventName = 'PROPOSED' | 'LINKED' | 'UNLINKED' | 'APPROVED' | 'REOPENED' | 'UNMATCHED' | 'EXPIRED' | 'EXPORTED';
+
+export interface MatchHistoryRow {
+  id: number;
+  proposalId: number | null;
+  event: MatchEventName;
+  matchCase: MatchCase | null;
+  confidence: number | null;
+  difference: number | null;
+  totalPayment: number | null;
+  totalAllocated: number | null;
+  currency: string | null;
+  actor: string;
+  source: string;
+  occurredAt: string;
+  paymentIds: number[];
+  invoiceIds: number[];
+}
+
+export interface HistoryPage {
+  content: MatchHistoryRow[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export type AuditSeverityName = 'INFO' | 'WARNING' | 'CRITICAL';
+export type FindingSource = 'DETERMINISTIC' | 'AI';
+export type FindingStatusName = 'OPEN' | 'ACKNOWLEDGED' | 'DISMISSED';
+
+export interface AuditFinding {
+  id: number;
+  runId: number;
+  source: FindingSource;
+  ruleCode: string;
+  severity: AuditSeverityName;
+  historyId: number | null;
+  proposalId: number | null;
+  paymentId: number | null;
+  invoiceId: number | null;
+  title: string;
+  detail: string;
+  evidence: Record<string, unknown> | null;
+  status: FindingStatusName;
+  timesSeen: number;
+  createdAt: string;
+  lastSeenAt: string;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  resolutionNote: string | null;
+}
+
+export interface FindingPage {
+  content: AuditFinding[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface AuditRun {
+  id: number;
+  triggerType: string;
+  requestedBy: string;
+  startedAt: string;
+  finishedAt: string | null;
+  recordsScanned: number;
+  deterministicFindings: number;
+  aiFindings: number;
+  aiStatus: string;
+  aiModel: string | null;
+  aiMessage: string | null;
+}
+
+export interface AuditRunPage {
+  content: AuditRun[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface AuditRunResult {
+  run: AuditRun;
+  findings: AuditFinding[];
+}
+
+export interface RuleInfo {
+  code: string;
+  title: string;
+}
