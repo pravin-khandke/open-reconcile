@@ -6,6 +6,7 @@ import { Profiles } from './pages/admin/Profiles';
 import { Settings } from './pages/admin/Settings';
 import { Plugins } from './pages/admin/Plugins';
 import { Users } from './pages/admin/Users';
+import { Audit } from './pages/Audit';
 import { Export } from './pages/Export';
 import { Imports } from './pages/Imports';
 import { Login } from './pages/Login';
@@ -20,6 +21,7 @@ export function App() {
         <Route element={<Layout />}>
           <Route path="/" element={<ReviewQueue />} />
           <Route path="/export" element={<Export />} />
+          <Route path="/audit" element={<Audit />} />
           <Route path="/imports" element={<Imports />} />
           <Route path="/payments/:id" element={<ReviewDetail />} />
           <Route path="/admin" element={<RequireAdmin />}>
