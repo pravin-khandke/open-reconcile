@@ -11,7 +11,7 @@ describe('navigation', () => {
     mockFetch(queue);
     renderApp('/');
     const nav = await screen.findByRole('navigation', { name: 'Main' });
-    for (const name of ['Review', 'Imports', 'Export']) {
+    for (const name of ['Review', 'Imports', 'Export', 'Audit']) {
       expect(await screen.findByRole('link', { name })).toBeInTheDocument();
     }
     for (const name of ['Settings', 'Users', 'Profiles', 'Plugins']) {
@@ -23,7 +23,7 @@ describe('navigation', () => {
   it('admin_menu_is_shown_to_an_admin', async () => {
     adminFetch(queue);
     renderApp('/');
-    for (const name of ['Review', 'Imports', 'Export', 'Settings', 'Users', 'Profiles', 'Plugins']) {
+    for (const name of ['Review', 'Imports', 'Export', 'Audit', 'Settings', 'Users', 'Profiles', 'Plugins']) {
       expect(await screen.findByRole('link', { name })).toBeInTheDocument();
     }
   });
