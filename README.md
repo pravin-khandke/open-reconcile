@@ -1,4 +1,32 @@
-# open-reconcile
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo.svg">
+    <img src="docs/assets/logo.svg" alt="open-reconcile" width="620">
+  </picture>
+</p>
+
+<p align="center"><b>Bank statements in. Confirmed matches out.</b><br>
+Open source bank reconciliation for US (ACH, USD) and Indian (NEFT, RTGS, UPI, IMPS) payments.</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/github/license/pravin-khandke/open-reconcile?style=flat-square&amp;color=2E8555"></a>
+  <img alt="Java 25" src="https://img.shields.io/badge/Java-25-ED8B00?style=flat-square&amp;logo=openjdk&amp;logoColor=white">
+  <img alt="Spring Boot 4" src="https://img.shields.io/badge/Spring_Boot-4.0-6DB33F?style=flat-square&amp;logo=springboot&amp;logoColor=white">
+  <img alt="React 19" src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&amp;logo=react&amp;logoColor=0B1622">
+  <img alt="PostgreSQL 18" src="https://img.shields.io/badge/PostgreSQL-18-4169E1?style=flat-square&amp;logo=postgresql&amp;logoColor=white">
+  <img alt="Docker Compose" src="https://img.shields.io/badge/Docker_Compose-ready-2496ED?style=flat-square&amp;logo=docker&amp;logoColor=white">
+</p>
+
+<p align="center">
+  <a href="https://github.com/pravin-khandke/open-reconcile/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/pravin-khandke/open-reconcile?style=flat-square&amp;logo=github&amp;color=0EA5E9"></a>
+  <img alt="Last commit" src="https://img.shields.io/github/last-commit/pravin-khandke/open-reconcile?style=flat-square">
+  <img alt="Pull requests welcome" src="https://img.shields.io/badge/PRs-welcome-0EA5E9?style=flat-square">
+</p>
+
+<p align="center">
+  <img src="docs/assets/splash.png" alt="open-reconcile: import bank files, propose matches, human review, export to your ERP" width="880">
+</p>
 
 Open source bank reconciliation. It reads bank statements, ACH files and scanned checks, proposes which open invoices each payment settles, lets a person confirm every match, and writes an allocation file for your ERP. The backend is a Spring Boot REST API on PostgreSQL and the frontend is a React app. It handles US (USD, ACH) and Indian (INR, NEFT, RTGS, UPI, IMPS) payments.
 
