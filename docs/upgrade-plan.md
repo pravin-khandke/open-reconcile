@@ -414,4 +414,25 @@ Source: npm registry time field. Upgrade files: frontend/package.json.
 | 7.17.0 | 2026-06-04 | upgrade | 2026-06-20 | Task 18 upgrade commit: frontend/package.json |
 | 7.18.0 | 2026-06-16 | upgrade | 2026-06-27 | Task 18 upgrade commit: frontend/package.json |
 
+
+### Spring AI (spring-ai-bom)
+
+Source: Maven Central `Last-Modified` headers of `spring-ai-bom` POMs, checked 2026-12-26. Upgrade files: `pom.xml` (`spring-ai.version`) and `backend/pom.xml` (`spring-ai-starter-model-openai`). Added with the OCR route and match audit work. The openai starter carries the same version as the BOM.
+
+| Version | Release date (UTC) | Role | Planned adoption | Upgrade commit |
+|---|---|---|---|---|
+| 2.0.0-M5 | 2026-04-27 | baseline for the AI OCR route and AI audit, first 2.0 line release before the April cutoff | 2026-04-30 | Spring AI baseline |
+| 2.0.0-M6 | 2026-05-08 | upgrade | 2026-05-08 | Spring AI upgrade commit |
+| 2.0.0-M7 | 2026-05-22 | upgrade | 2026-05-22 | Spring AI upgrade commit |
+| 2.0.0-M8 | 2026-05-27 | upgrade | 2026-05-29 | Spring AI upgrade commit |
+| 2.0.0-RC1 | 2026-06-05 | upgrade | 2026-06-05 | Spring AI upgrade commit |
+| 2.0.0-RC2 | 2026-06-09 | upgrade | 2026-06-12 | Spring AI upgrade commit |
+| 2.0.0 | 2026-06-12 | upgrade | 2026-06-13 | Spring AI upgrade commit |
+| 2.0.1 | 2026-08-20 | upgrade | 2026-08-21 | Spring AI upgrade commit |
+| 2.0.2 | 2026-10-22 | upgrade | 2026-10-23 | Spring AI upgrade commit |
+| 2.0.3 | 2026-11-19 | upgrade | 2026-11-20 | Spring AI upgrade commit |
+| 2.0.4 | 2026-12-17 | upgrade | 2026-12-18 | Spring AI upgrade commit |
+| 2.1.0 | 2026-11-19 | not adopted, stays on the 2.0 patch line | none | none |
+| 2.1.1 | 2026-12-17 | not adopted, stays on the 2.0 patch line | none | none |
+
 Total scheduled upgrade commits: 177 (coupled pairs counted once).
