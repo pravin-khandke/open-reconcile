@@ -37,7 +37,20 @@ Open source bank reconciliation. It reads bank statements, ACH files and scanned
 - Matching proposes exact matches, splits across several invoices, one payment for several invoices, overpayments and underpayments. Nothing is ever approved automatically.
 - A review screen with the check image, the evidence for each proposal, version checks against two people editing the same payment, and an audit trail.
 - Export of one row per confirmed allocation, with output profiles that set the format (CSV, XLS, XLSX), the columns, their order and names.
-- Admin screens for users, settings, profiles and plugins. Reviewers cannot see or open them.
+- Two OCR routes chosen by the `OCR_ENGINE` setting: the built in Tesseract 5 engine, which runs locally with no per page AI cost, or an AI vision route through Spring AI.
+- Match history and match audit. Every proposal, link, approval, reopen, expiry and unmatched decision is kept in an immutable `match_history` table. Deterministic rules alone find anomalies such as currency mismatches, impossible amounts, duplicate references, matched returns and invoices paid twice. An optional AI audit adds a second model review when enabled.
+- Admin screens for users, settings, profiles and plugins. Reviewers cannot see or open them. The Audit page is available to admins and reviewers.
+
+## Supported inputs
+
+| Input | Formats | How it is read |
+| --- | --- | --- |
+| Bank statements (USD and INR) | `.csv`, `.xls`, `.xlsx` | Input profile in the admin screens |
+| ACH files | `.ach`, `.nacha` | Built in NACHA reader |
+| Scanned checks | `.pdf`, `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff` | Built in `check-ocr` plugin, Tesseract 5 or the Spring AI route |
+| Customers and invoices | `.csv`, `.xls`, `.xlsx` | Input profile in the admin screens |
+
+Not built in yet: SWIFT MT940, BAI2 and ISO 20022 CAMT.053. The plugin interface is designed for them (see `docs/design.md`), so open an issue if you need one of those formats.
 
 ## Quick start
 
@@ -96,7 +109,22 @@ Import rules:
 
 ## Checks and OCR
 
-The built-in plugin `check-ocr` reads scanned checks from `.pdf`, `.png`, `.jpg`, `.jpeg`, `.tif` and `.tiff` files. A PDF gives one payment per page (each page is rendered at 300 DPI), an image file gives one payment. The OCR engine is Tesseract 5 through tess4j. Each payment is stored with source CHECK_OCR and goes to human review like every other import, it is never approved automatically. A page whose amount and date were read is stored as NEW (with low confidence fields flagged), a page where either could not be read is stored as UNMATCHED for manual entry (below).
+The built-in plugin `check-ocr` reads scanned checks from `.pdf`, `.png`, `.jpg`, `.jpeg`, `.tif` and `.tiff` files. A PDF gives one payment per page (each page is rendered at 300 DPI), an image file gives one payment. Each payment is stored with source CHECK_OCR and goes to human review like every other import, it is never approved automatically. A page whose amount and date were read is stored as NEW (with low confidence fields flagged), a page where either could not be read is stored as UNMATCHED for manual entry (below).
+
+### OCR routes
+
+The admin setting `OCR_ENGINE` chooses how check pages are read. The default is `TESSERACT`.
+
+| Route | What runs | Cost |
+| --- | --- | --- |
+| `TESSERACT` | The built in Tesseract 5 engine through tess4j, on the server | None per page |
+| `AI` | Spring AI sends the page image to the configured vision model | Per request at the model provider |
+
+- Both routes produce the same fields and confidence attributes. Payments store `ocr.engine` as `TESSERACT` or `AI` next to `ocr.confidence.*` and `ocr.low.*`, and both go through the same review screen and approval checks.
+- The local route lets a team process checks without a per page AI service cost. Switch to `AI` for pages where that fits the work, for example blurry or unusual layouts.
+- The AI route uses the OpenAI compatible Spring AI starter. Set `AI_API_KEY` and restart the backend. `AI_MODEL` (default `gpt-4o-mini`), `AI_BASE_URL` (default `https://api.openai.com`), `AI_TIMEOUT` (default `60s`) and `AI_MAX_RETRIES` (default `1`) are environment variables. Any OpenAI compatible server, including a local one, works by pointing `AI_BASE_URL` at it and setting any placeholder key.
+- The AI answer must be one JSON object. It is parsed strictly: a missing, impossible or non-positive field becomes missing and flagged, never guessed, and the same manual entry rule applies as on the local route. Failures on one page are reported as a warning and the page waits for manual entry.
+- If the AI route is selected without `AI_API_KEY` or with an unusable route, an import of a check file fails with `OCR engine not available: <reason>` instead of falling back silently. The admin status endpoint `GET /api/admin/ocr/status` shows the selected route and whether each route is ready without exposing the key.
 
 - The payer, amount, date, check number and MICR line are read from the image. The confidence of each field is stored in `payment.ocr_confidence` and the page number in `payment.source_page`. A field under `OCR_LOW_CONFIDENCE` (default 0.70) is flagged for review.
 - MICR digits are only approximated by Tesseract (it has no E-13B model). A US routing number is checked with the ABA checksum, but a human must always review the MICR result.
@@ -106,6 +134,16 @@ The built-in plugin `check-ocr` reads scanned checks from `.pdf`, `.png`, `.jpg`
 - The language comes from the setting `OCR_LANGUAGE` (default `eng`, for example `eng+hin`). The Docker image contains English only. To add a language, install its data package in `backend/Dockerfile`, for example `tesseract-ocr-hin` next to `tesseract-ocr-eng`, rebuild, and set `OCR_LANGUAGE` to the codes you installed (`eng+hin`). Outside Docker, install Tesseract 5 and the language data yourself and point `TESSDATA_PREFIX` (or `app.ocr.tessdata-path`) at the tessdata folder. On macOS with Homebrew the libraries in `/opt/homebrew/lib` are found automatically.
 - If the engine or the language data is missing, the plugin still loads, and an import of a check file fails with `OCR engine not available: <reason>`.
 - Sample files are in `sample-data/checks/` (fictional checks drawn by the tests).
+
+## Match history and audit
+
+Every match action is written to the immutable `match_history` table in the same transaction as the change. Proposals from the matching job, links and unlinks by reviewers, approvals, reopens, unmatched decisions, stale or edited proposal expiries all keep a complete JSON snapshot of the payments, invoices (with customer names and remaining balances), allocations, evidence and the settings in force. The snapshot is queryable by payment, invoice, proposal and event. Nothing updates or deletes a history row.
+
+The Audit page (and `/api/audit/**`) lists the history, runs the audit, and lets a person acknowledge or dismiss each finding. Running an audit never changes a payment, a match or an invoice. A finding is only a flag.
+
+- **Deterministic rules** always run first, with no AI and no network. They are pure checks over the active match snapshots: amount mismatch, missing allocations, currency mismatch, allocations above the invoice amount, zero or negative amounts, returns or non proposable payments matched, manual entry payments matched, low confidence matches, low OCR confidence fields without acknowledgement, payer name not resembling the customer, payment before the invoice, dates outside the window, decimal or digit slips (a factor of ten), unbalanced splits, future dated payments, too many invoices in a split, duplicate references or check numbers, duplicate payments, invoices over-allocated across approved matches, duplicate invoice numbers, a payment in more than one active match, and allocation or payment status disagreeing with the event. The full list with codes is in `docs/match-audit.md`.
+- **AI audit** is optional and off by default. Set `AI_AUDIT_ENABLED=true` in the admin settings and provide `AI_API_KEY` to enable it. It sends a compact JSON summary of the most recent active matches (at most `AI_AUDIT_MAX_RECORDS`, default 50) to the configured model through Spring AI and validates every finding against the ids it was shown, dropping anything it cannot tie to a real match. A failed or unavailable AI call is recorded on the run and never hides the deterministic findings.
+- Findings keep a stable key so running the audit again updates the existing finding (`timesSeen`) instead of duplicating it. Acknowledging or dismissing a finding records who, when and an optional note in the audit log.
 
 ## Profiles
 
@@ -128,10 +166,11 @@ Admins change these in the Settings screen. Every change is audited and takes ef
 | Matching | `AMOUNT_TOLERANCE`, `DATE_WINDOW_DAYS`, `MAX_SPLIT_INVOICES`, `CONFIDENCE_HIGH`, `CONFIDENCE_LOW` |
 | Currencies | `ENABLED_CURRENCIES` (default INR,USD), `DEFAULT_CURRENCY` |
 | Folders | `INBOUND_PATH`, `OUTBOUND_PATH`, `OUTBOUND_FILE_MODE`, `PLUGIN_PATH`, `INBOUND_POLL_SECONDS` |
-| OCR | `OCR_LANGUAGE`, `OCR_LOW_CONFIDENCE` |
+| OCR | `OCR_LANGUAGE`, `OCR_LOW_CONFIDENCE`, `OCR_ENGINE` (`TESSERACT` or `AI`, default `TESSERACT`) |
+| Audit | `AI_AUDIT_ENABLED` (default `false`), `AI_AUDIT_MAX_RECORDS` (default 50) |
 | Data | `RETENTION_DAYS` (default 365) |
 
-Startup values come from environment variables: `DB_URL`, `DB_USER`, `DB_PASSWORD`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_COOKIE_SECURE`, `FORWARD_HEADERS_STRATEGY`, `APP_STORAGE_DIR`, `APP_RETENTION_CRON` and `APP_MATCHING_CRON`.
+Startup values come from environment variables: `DB_URL`, `DB_USER`, `DB_PASSWORD`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_COOKIE_SECURE`, `FORWARD_HEADERS_STRATEGY`, `APP_STORAGE_DIR`, `APP_RETENTION_CRON`, `APP_MATCHING_CRON`, `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL`, `AI_TIMEOUT` and `AI_MAX_RETRIES`.
 
 ## Security notes
 
@@ -175,7 +214,9 @@ OCR needs Tesseract 5 with the language data on the machine that runs the backen
 ## Known limitations
 
 - There is no invoice search endpoint, so the review screen links an invoice by its id.
+- Matching does not use the MICR line as a match key. MICR is read by OCR, stored in the payment narration (`MICR ...`) and the OCR attributes, and used to derive or check the cheque number. Customer aliases are not supported: customer matching uses the customer name and the payer name (trigram and Jaro-Winkler similarity).
 - Invoice PDFs are not read, there is no OCR for invoices.
+- The AI OCR route and the AI audit send data to the configured model provider. The local Tesseract route and deterministic audit do not.
 - A Bank of America plugin is not shipped until a real sample layout is available.
 - A return or reversal is stored, but it is not linked back to its original credit.
 - Settings are last write wins. Two admins saving at once overwrite each other.
