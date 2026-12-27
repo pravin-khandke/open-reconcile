@@ -35,6 +35,7 @@ Open source bank reconciliation. It reads bank statements, ACH files and scanned
 - Imports from the browser, from the API, or from a watched inbound folder. Built in readers for NACHA (ACH) files, CSV and Excel bank statements through input profiles, and scanned checks with OCR.
 - Customers and invoices come in through the same pipeline, with their own input profiles.
 - Matching proposes exact matches, splits across several invoices, one payment for several invoices, overpayments and underpayments. Nothing is ever approved automatically.
+- MICR and customer alias mappings remember a customer after a reviewer links a payment by hand. A later payment with the same payer alias or MICR is identified as that customer and matched to its open invoices automatically.
 - A review screen with the check image, the evidence for each proposal, version checks against two people editing the same payment, and an audit trail.
 - Export of one row per confirmed allocation, with output profiles that set the format (CSV, XLS, XLSX), the columns, their order and names.
 - Two OCR routes chosen by the `OCR_ENGINE` setting: the built in Tesseract 5 engine, which runs locally with no per page AI cost, or an AI vision route through Spring AI.
@@ -126,7 +127,7 @@ The admin setting `OCR_ENGINE` chooses how check pages are read. The default is 
 - The AI answer must be one JSON object. It is parsed strictly: a missing, impossible or non-positive field becomes missing and flagged, never guessed, and the same manual entry rule applies as on the local route. Failures on one page are reported as a warning and the page waits for manual entry.
 - If the AI route is selected without `AI_API_KEY` or with an unusable route, an import of a check file fails with `OCR engine not available: <reason>` instead of falling back silently. The admin status endpoint `GET /api/admin/ocr/status` shows the selected route and whether each route is ready without exposing the key.
 
-- The payer, amount, date, check number and MICR line are read from the image. The confidence of each field is stored in `payment.ocr_confidence` and the page number in `payment.source_page`. A field under `OCR_LOW_CONFIDENCE` (default 0.70) is flagged for review.
+- The payer, amount, date, check number and MICR line are read from the image. The confidence of each field is stored in `payment.ocr_confidence`, the page number in `payment.source_page` and the MICR line in `payment.micr`. A field under `OCR_LOW_CONFIDENCE` (default 0.70) is flagged for review.
 - MICR digits are only approximated by Tesseract (it has no E-13B model). A US routing number is checked with the ABA checksum, but a human must always review the MICR result.
 - A page whose amount or date cannot be read is not guessed. It is stored as UNMATCHED with `needs_manual_entry = true` and `proposable = false` (amount 0.00 when the amount is missing, today's date as a placeholder when the date is missing), and it is never deduplicated, so a reviewer can fill it in.
 - A numeric date such as 05/06/2025 is read day first for INR and month first for other currencies, and is flagged (`ocr.low.date`) because the order is only assumed.
@@ -134,6 +135,18 @@ The admin setting `OCR_ENGINE` chooses how check pages are read. The default is 
 - The language comes from the setting `OCR_LANGUAGE` (default `eng`, for example `eng+hin`). The Docker image contains English only. To add a language, install its data package in `backend/Dockerfile`, for example `tesseract-ocr-hin` next to `tesseract-ocr-eng`, rebuild, and set `OCR_LANGUAGE` to the codes you installed (`eng+hin`). Outside Docker, install Tesseract 5 and the language data yourself and point `TESSDATA_PREFIX` (or `app.ocr.tessdata-path`) at the tessdata folder. On macOS with Homebrew the libraries in `/opt/homebrew/lib` are found automatically.
 - If the engine or the language data is missing, the plugin still loads, and an import of a check file fails with `OCR engine not available: <reason>`.
 - Sample files are in `sample-data/checks/` (fictional checks drawn by the tests).
+
+## MICR and customer alias mappings
+
+After a reviewer links an invoice by hand, the review screen asks whether to remember the payment's payer alias, its MICR line or both for that invoice's customer. Saving the mapping stores it in `customer_alias` or `micr_mapping`. The next payment with the same payer alias or MICR key is identified as that customer during candidate search and matched to its open invoices automatically.
+
+- Alias keys ignore case, spacing, punctuation and accents.
+- A US MICR key is the 9 digit routing number and account number, so the check number is ignored and the next check from the same account is identified.
+- An Indian MICR line carries the cheque number, bank and branch code and transaction code, not the account number, so its key keeps the whole digit sequence. Use a payer alias to map an Indian customer across checks.
+- A key belongs to one customer. Saving a key for another customer returns 409 `MAPPING_CONFLICT`. Saving the same mapping again is a no-op.
+- Mapping hits use the `CUSTOMER_ALIAS` and `MICR_MAPPING` match reasons. Ambiguous mappings that point to two different customers are skipped. The matching job still only proposes a match, and a person approves it.
+
+The API and rules are in [docs/payment-mappings.md](docs/payment-mappings.md). The endpoints are `POST /api/review/payments/{id}/mappings` and `GET /api/review/mappings` under the admin and reviewer review API.
 
 ## Match history and audit
 
@@ -214,7 +227,7 @@ OCR needs Tesseract 5 with the language data on the machine that runs the backen
 ## Known limitations
 
 - There is no invoice search endpoint, so the review screen links an invoice by its id.
-- Matching does not use the MICR line as a match key. MICR is read by OCR, stored in the payment narration (`MICR ...`) and the OCR attributes, and used to derive or check the cheque number. Customer aliases are not supported: customer matching uses the customer name and the payer name (trigram and Jaro-Winkler similarity).
+- An Indian MICR mapping recognises the same check again, not another check of the same customer, because the Indian MICR line has no account number. Use a payer alias for that. US MICR mappings identify the account across check numbers.
 - Invoice PDFs are not read, there is no OCR for invoices.
 - The AI OCR route and the AI audit send data to the configured model provider. The local Tesseract route and deterministic audit do not.
 - A Bank of America plugin is not shipped until a real sample layout is available.
